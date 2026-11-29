@@ -59,6 +59,13 @@ public class IdentityConfig {
             "hr1",
             Set.of(Role.HR_STAFF),
             Set.of(Account.ALL_FACTORIES)));
+    // Executive for the dashboard demo (FR-25): aggregates only, no MFA role.
+    repo.save(
+        new Account(
+            UUID.fromString("0192a1c0-0000-7000-8000-00000000a004"),
+            "exec1",
+            Set.of(Role.EXECUTIVE),
+            Set.of(Account.ALL_FACTORIES)));
     // Employees for the employee app; same UUIDs as gate-station and user-qr (DevSeed).
     for (var e : DevSeed.EMPLOYEES) {
       repo.save(new Account(e.employeeUuid(), e.username(), Set.of(Role.EMPLOYEE), e.factories()));
@@ -75,6 +82,7 @@ public class IdentityConfig {
     verifier.set("supervisor1", DevSeed.DEV_PASSWORD);
     verifier.set("admin1", DevSeed.DEV_PASSWORD);
     verifier.set("hr1", DevSeed.DEV_PASSWORD);
+    verifier.set("exec1", DevSeed.DEV_PASSWORD);
     return verifier;
   }
 
