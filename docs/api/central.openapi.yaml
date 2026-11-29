@@ -24,7 +24,7 @@ security:
 paths:
   /supervision/v1/presence:
     get:
-      summary: Ai đang ở trong nhà máy (FR-22). Vai trò PRODUCTION_SUPERVISOR, HR_STAFF, EXECUTIVE trong phạm vi nhà máy
+      summary: "Ai đang ở trong nhà máy (FR-22). Vai trò PRODUCTION_SUPERVISOR, HR_STAFF trong phạm vi nhà máy. EXECUTIVE bị từ chối (403): chỉ xem số tổng hợp ở /reports/v1/dashboard (UC-10 1.3)"
       parameters:
         - { name: factory, in: query, required: true, schema: { type: string }, example: BD }
       responses:
@@ -46,7 +46,7 @@ paths:
         "403": { description: Sai vai trò hoặc ngoài phạm vi nhà máy }
   /supervision/v1/alerts:
     get:
-      summary: "Cảnh báo gian lận ADR-12 R4 (D-05) liên quan tới một nhà máy, mới nhất trước, tối đa 200. Vai trò PRODUCTION_SUPERVISOR, HR_STAFF, EXECUTIVE trong phạm vi nhà máy. Lượt quét bị cảnh báo không bị xóa"
+      summary: "Cảnh báo gian lận ADR-12 R4 (D-05) liên quan tới một nhà máy, mới nhất trước, tối đa 200. Vai trò PRODUCTION_SUPERVISOR, HR_STAFF trong phạm vi nhà máy; EXECUTIVE bị từ chối (403). Lượt quét bị cảnh báo không bị xóa"
       parameters:
         - { name: factory, in: query, required: true, schema: { type: string }, example: LA }
       responses:
@@ -68,6 +68,72 @@ paths:
                     at: { type: string, format: date-time }
         "401": { description: Chưa đăng nhập hoặc token không hợp lệ }
         "403": { description: Sai vai trò hoặc ngoài phạm vi nhà máy }
+  /reports/v1/attendance:
+    get:
+      summary: "Báo cáo chấm công theo nhà máy và ngày (FR-24, một phần). Vai trò PRODUCTION_SUPERVISOR, HR_STAFF trong phạm vi nhà máy; EXECUTIVE bị từ chối (403)"
+      description: |
+        Mỗi ngày một dòng, kể cả ngày không có lượt quét. Ngày tính theo giờ Việt Nam (`Asia/Ho_Chi_Minh`):
+        lượt quét lúc 17:00Z thuộc ngày hôm sau. Đếm trên bản đã hiệu chỉnh của từng lượt quét.
+        Giới hạn: sự kiện chấm công chưa mang nhóm, ca, lịch làm việc nên chưa có báo cáo theo nhóm/ca,
+        đi trễ, về sớm, vắng mặt.
+      parameters:
+        - { name: factory, in: query, required: true, schema: { type: string, pattern: "^[A-Za-z0-9_-]{1,16}$" }, example: BD }
+        - { name: from, in: query, required: true, schema: { type: string, format: date }, example: "2026-11-09" }
+        - { name: to, in: query, required: true, description: "Tính cả ngày này; tối đa 62 ngày kể từ from", schema: { type: string, format: date }, example: "2026-11-15" }
+      responses:
+        "200":
+          description: Báo cáo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AttendanceReport" }
+        "400": { $ref: "#/components/responses/InvalidReportRequest" }
+        "401": { description: Chưa đăng nhập hoặc token không hợp lệ }
+        "403": { description: "Sai vai trò hoặc ngoài phạm vi nhà máy; lần từ chối được ghi log WARN (NFR-01)" }
+  /reports/v1/attendance.csv:
+    get:
+      summary: "Xuất báo cáo chấm công ra CSV (FR-28). Cùng vai trò và phạm vi với /reports/v1/attendance"
+      description: |
+        Cùng dữ liệu với `/reports/v1/attendance`, mã hóa UTF-8, xuống dòng CRLF, dòng đầu là tiêu đề
+        `date,factory,employees_present,entries,exits`. Gọi bằng header `Authorization`, không đưa token lên URL.
+        Mỗi lần xuất được ghi một dòng log WARN `REPORT_EXPORTED actor=... factory=... from=... to=... rows=...`.
+        Giới hạn: reporting chưa có outbox kiểm toán nên chưa có bản ghi kiểm toán bền vững ở audit-admin.
+      parameters:
+        - { name: factory, in: query, required: true, schema: { type: string, pattern: "^[A-Za-z0-9_-]{1,16}$" }, example: BD }
+        - { name: from, in: query, required: true, schema: { type: string, format: date }, example: "2026-11-09" }
+        - { name: to, in: query, required: true, schema: { type: string, format: date }, example: "2026-11-15" }
+      responses:
+        "200":
+          description: File CSV
+          headers:
+            Content-Disposition:
+              schema: { type: string }
+              example: 'attachment; filename="attendance-BD-2026-11-09_2026-11-15.csv"'
+          content:
+            text/csv:
+              schema: { type: string }
+              example: "date,factory,employees_present,entries,exits\r\n2026-11-09,BD,412,430,405\r\n"
+        "400": { $ref: "#/components/responses/InvalidReportRequest" }
+        "401": { description: Chưa đăng nhập hoặc token không hợp lệ }
+        "403": { description: Sai vai trò hoặc ngoài phạm vi nhà máy; không ghi dòng REPORT_EXPORTED }
+  /reports/v1/dashboard:
+    get:
+      summary: "Dashboard tổng quan theo nhà máy (FR-25). Vai trò EXECUTIVE, HR_STAFF; chỉ số tổng hợp, không có mã nhân viên (UC-10 1.3)"
+      description: |
+        Trả các nhà máy trong phạm vi của người gọi đã có lượt quét. Số liệu "hôm nay" tính theo ngày Việt Nam;
+        `from`, `to` chỉ áp dụng cho số cảnh báo gian lận (bỏ cả hai: 7 ngày gần nhất).
+        Giới hạn: chưa có tỷ lệ có mặt và đi trễ vì cần danh sách biên chế và giờ ca.
+      parameters:
+        - { name: from, in: query, required: false, schema: { type: string, format: date }, example: "2026-11-09" }
+        - { name: to, in: query, required: false, description: "Tối đa 62 ngày kể từ from", schema: { type: string, format: date }, example: "2026-11-15" }
+      responses:
+        "200":
+          description: Số liệu tổng hợp
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Dashboard" }
+        "400": { $ref: "#/components/responses/InvalidReportRequest" }
+        "401": { description: Chưa đăng nhập hoặc token không hợp lệ }
+        "403": { description: "Không phải EXECUTIVE hoặc HR_STAFF (ví dụ PRODUCTION_SUPERVISOR)" }
   /admin/v1/hr-sync:
     get:
       summary: Trạng thái đồng bộ sang HR/Payroll (UC-09, FR-30). Vai trò HR_STAFF, SYSTEM_ADMIN
@@ -256,6 +322,16 @@ components:
     AuditTarget: { name: target, in: query, description: "Khớp chính xác (vd mã cổng, thiết bị); để trống là mọi giá trị", schema: { type: string } }
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  responses:
+    InvalidReportRequest:
+      description: Ngày sai định dạng, to trước from, quá 62 ngày, hoặc mã nhà máy không hợp lệ
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error: { type: string, example: INVALID_REQUEST }
+              message: { type: string }
   schemas:
     SyncStatus:
       type: string
@@ -283,3 +359,45 @@ components:
             direction: { type: string, enum: [ENTRY, EXIT] }
             scannedAt: { type: string, format: date-time }
             correctsEventId: { type: string, format: uuid, nullable: true }
+    AttendanceReport:
+      type: object
+      properties:
+        factoryCode: { type: string }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        days:
+          type: array
+          items:
+            type: object
+            properties:
+              date: { type: string, format: date }
+              employeesPresent: { type: integer, format: int64, description: "Số nhân viên khác nhau có ít nhất một lượt ENTRY trong ngày" }
+              entries: { type: integer, format: int64 }
+              exits: { type: integer, format: int64 }
+    Dashboard:
+      type: object
+      properties:
+        today: { type: string, format: date, description: "Ngày hiện tại theo giờ Việt Nam" }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        factories:
+          type: array
+          items:
+            type: object
+            properties:
+              factoryCode: { type: string }
+              employeesPresentToday: { type: integer, format: int64 }
+              entriesToday: { type: integer, format: int64 }
+              exitsToday: { type: integer, format: int64 }
+              insideNow: { type: integer, format: int64, description: "Số người có lượt quét gần nhất tại nhà máy là ENTRY" }
+              fraudAlertsInPeriod: { type: integer, format: int64, description: "Cảnh báo liên quan tới nhà máy trong from..to" }
+              hourlyTraffic:
+                type: array
+                minItems: 24
+                maxItems: 24
+                items:
+                  type: object
+                  properties:
+                    hour: { type: integer, minimum: 0, maximum: 23, description: "Giờ Việt Nam" }
+                    entries: { type: integer, format: int64 }
+                    exits: { type: integer, format: int64 }
