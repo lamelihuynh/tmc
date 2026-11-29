@@ -19,9 +19,11 @@ public interface IAuditStore {
    * @param to exclusive upper bound, null for no bound
    * @param action exact action name, null for any
    * @param actor exact actor, null for any
+   * @param target exact target, null for any
    * @return newest first, at most {@code limit} entries
    */
-  List<AuditEntry> search(Instant from, Instant to, String action, String actor, int limit);
+  List<AuditEntry> search(
+      Instant from, Instant to, String action, String actor, String target, int limit);
 
   long count();
 

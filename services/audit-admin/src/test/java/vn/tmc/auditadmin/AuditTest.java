@@ -15,8 +15,10 @@ import org.junit.jupiter.api.Test;
 import vn.tmc.auditadmin.adapter.out.inmem.InMemoryAuditStore;
 import vn.tmc.auditadmin.application.port.out.IAuditStore;
 import vn.tmc.auditadmin.application.usecase.AuditQueryService;
+import vn.tmc.auditadmin.application.usecase.RecordAccessDeniedUseCase;
 import vn.tmc.auditadmin.application.usecase.RecordAuditUseCase;
 import vn.tmc.auditadmin.domain.AuditEntry;
+import vn.tmc.auditadmin.domain.AuditFilter;
 import vn.tmc.auditadmin.domain.AuditHashChain;
 import vn.tmc.platform.kernel.EventEnvelope;
 import vn.tmc.platform.kernel.IClock;
@@ -71,7 +73,7 @@ class AuditTest {
   void should_store_an_audit_event_and_find_it_by_action() {
     record.handle(audit("MANUAL_OPEN_PENDING_VERIFICATION"));
 
-    assertThat(query.search(admin, null, null, "MANUAL_OPEN_PENDING_VERIFICATION", null))
+    assertThat(query.search(admin, AuditFilter.byAction("MANUAL_OPEN_PENDING_VERIFICATION")))
         .hasSize(1);
   }
 
@@ -109,9 +111,9 @@ class AuditTest {
 
   @Test
   void should_audit_the_search_itself() {
-    query.search(admin, null, null, null, null);
+    query.search(admin, AuditFilter.any());
 
-    assertThat(store.search(null, null, "AUDIT_QUERIED", null, 10)).hasSize(1);
+    assertThat(store.search(null, null, "AUDIT_QUERIED", null, null, 10)).hasSize(1);
   }
 
   @Test
@@ -119,9 +121,9 @@ class AuditTest {
     var hr = new Principal(UUID.randomUUID(), Set.of(Role.HR_STAFF), DataScope.all());
     var guard = new Principal(UUID.randomUUID(), Set.of(Role.SECURITY_GUARD), DataScope.all());
 
-    assertThatThrownBy(() -> query.search(hr, null, null, null, null))
+    assertThatThrownBy(() -> query.search(hr, AuditFilter.any()))
         .isInstanceOf(AccessDeniedException.class);
-    assertThatThrownBy(() -> query.search(guard, null, null, null, null))
+    assertThatThrownBy(() -> query.search(guard, AuditFilter.any()))
         .isInstanceOf(AccessDeniedException.class);
   }
 
@@ -137,7 +139,7 @@ class AuditTest {
     var links = new ArrayList<AuditHashChain.Link>();
     AuditHashChain.Link previous = null;
     long seq = 1;
-    for (var e : store.search(null, null, null, null, 10).reversed()) {
+    for (var e : store.search(null, null, null, null, null, 10).reversed()) {
       previous = AuditHashChain.next(previous, seq++, e);
       links.add(previous);
     }
@@ -182,7 +184,8 @@ class AuditTest {
             "G",
             Map.of("action", "LOGIN_LOCKED", "actor", actor)));
 
-    assertThat(query.search(admin, null, null, "LOGIN_LOCKED", actor)).hasSize(1);
+    assertThat(query.search(admin, new AuditFilter(null, null, "LOGIN_LOCKED", actor, null)))
+        .hasSize(1);
   }
 
   @Test
@@ -192,8 +195,97 @@ class AuditTest {
 
     assertThat(query.verifyChain(admin).valid()).isTrue();
     assertThatThrownBy(() -> query.verifyChain(hr)).isInstanceOf(AccessDeniedException.class);
-    assertThat(store.search(null, null, "AUDIT_CHAIN_VERIFIED", null, 10)).hasSize(1);
+    assertThat(store.search(null, null, "AUDIT_CHAIN_VERIFIED", null, null, 10)).hasSize(1);
     assertThat(store.verifyChain().valid()).isTrue();
+  }
+
+  private void appendWithTarget(String action, String target) {
+    store.append(
+        new AuditEntry(Ids.uuidV7(), Instant.now(), "gate-station", action, "a", target, Map.of()));
+  }
+
+  @Test
+  void should_find_entries_by_exact_target_only() {
+    appendWithTarget("MANUAL_OPEN_REQUESTED", "gate:G1");
+    appendWithTarget("DEVICE_REVOKED", "gate:G1");
+    appendWithTarget("MANUAL_OPEN_REQUESTED", "gate:G10");
+
+    assertThat(query.search(admin, AuditFilter.byTarget("gate:G1")))
+        .extracting(AuditEntry::target)
+        .containsExactly("gate:G1", "gate:G1");
+    assertThat(query.search(admin, AuditFilter.byTarget("gate:G"))).isEmpty();
+    assertThat(
+            query.search(
+                admin, new AuditFilter(null, null, "MANUAL_OPEN_REQUESTED", null, "gate:G10")))
+        .hasSize(1);
+  }
+
+  @Test
+  void should_treat_a_blank_filter_field_as_any() {
+    appendWithTarget("DEVICE_REVOKED", "gate:G1");
+
+    assertThat(query.search(admin, new AuditFilter(null, null, " ", "", ""))).hasSize(1);
+  }
+
+  @Test
+  void should_export_with_the_filter_and_audit_the_export() {
+    appendWithTarget("MANUAL_OPEN_REQUESTED", "gate:G1");
+    appendWithTarget("MANUAL_OPEN_REQUESTED", "gate:G2");
+
+    assertThat(query.export(admin, AuditFilter.byTarget("gate:G1"))).hasSize(1);
+
+    assertThat(store.search(null, null, "AUDIT_EXPORTED", null, null, 10))
+        .singleElement()
+        .satisfies(
+            e -> {
+              assertThat(e.actor()).isEqualTo(admin.subject().toString());
+              assertThat(e.target()).isEqualTo("target=gate:G1");
+              assertThat(e.source()).isEqualTo("audit-admin");
+            });
+    assertThat(store.verifyChain().valid()).isTrue();
+  }
+
+  @Test
+  void should_cap_the_export_at_5000_newest_entries() {
+    for (int i = 0; i < AuditQueryService.EXPORT_LIMIT + 1; i++) {
+      appendWithTarget("LOGIN_FAILED", "t");
+    }
+
+    assertThat(query.export(admin, AuditFilter.byAction("LOGIN_FAILED"))).hasSize(5000);
+  }
+
+  @Test
+  void should_forbid_the_export_to_everyone_but_the_system_admin_without_auditing_it() {
+    var hr = new Principal(UUID.randomUUID(), Set.of(Role.HR_STAFF), DataScope.all());
+
+    assertThatThrownBy(() -> query.export(hr, AuditFilter.any()))
+        .isInstanceOf(AccessDeniedException.class);
+    assertThat(store.search(null, null, "AUDIT_EXPORTED", null, null, 10)).isEmpty();
+  }
+
+  @Test
+  void should_record_who_was_denied_and_what_they_asked_for() {
+    var hr = new Principal(UUID.randomUUID(), Set.of(Role.HR_STAFF), DataScope.all());
+
+    new RecordAccessDeniedUseCase(record, IClock.system())
+        .accessDenied(hr, "/admin/v1/audit/export");
+
+    assertThat(store.search(null, null, "AUDIT_ACCESS_DENIED", null, null, 10))
+        .singleElement()
+        .satisfies(
+            e -> {
+              assertThat(e.actor()).isEqualTo(hr.subject().toString());
+              assertThat(e.target()).isEqualTo("/admin/v1/audit/export");
+            });
+  }
+
+  @Test
+  void should_cut_a_long_filter_summary_to_the_stored_target_width() {
+    query.search(admin, AuditFilter.byTarget("x".repeat(300)));
+
+    assertThat(store.search(null, null, "AUDIT_QUERIED", null, null, 10))
+        .singleElement()
+        .satisfies(e -> assertThat(e.target()).hasSize(256).startsWith("target=xxx"));
   }
 
   @Disabled(

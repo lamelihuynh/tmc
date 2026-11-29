@@ -77,7 +77,7 @@ class AuditStoreIT {
   void should_let_the_service_login_insert_and_read_but_never_change_history() {
     var e = entry("LOGIN_FAILED");
     store.append(e);
-    assertThat(store.search(null, null, "LOGIN_FAILED", e.actor(), 10))
+    assertThat(store.search(null, null, "LOGIN_FAILED", e.actor(), null, 10))
         .singleElement()
         .isEqualTo(e);
 
@@ -98,6 +98,43 @@ class AuditStoreIT {
         .isInstanceOf(DataAccessException.class)
         .rootCause()
         .hasMessageContaining("permission denied");
+  }
+
+  @Test
+  void should_find_entries_by_exact_target_newest_first_through_its_index() {
+    var target = "gate:" + UUID.randomUUID();
+    var older =
+        new AuditEntry(
+            Ids.uuidV7(),
+            Instant.parse("2026-11-20T08:00:00Z"),
+            "gate-station",
+            "MANUAL_OPEN_REQUESTED",
+            "a",
+            target,
+            Map.of());
+    var newer =
+        new AuditEntry(
+            Ids.uuidV7(),
+            Instant.parse("2026-11-20T09:00:00Z"),
+            "gate-station",
+            "DEVICE_REVOKED",
+            "a",
+            target,
+            Map.of());
+    store.append(older);
+    store.append(newer);
+    store.append(entry("LOGIN_FAILED")); // target "t"
+
+    assertThat(store.search(null, null, null, null, target, 10)).containsExactly(newer, older);
+    assertThat(store.search(null, null, "DEVICE_REVOKED", null, target, 10)).containsExactly(newer);
+    assertThat(store.search(null, Instant.parse("2026-11-20T09:00:00Z"), null, null, target, 10))
+        .containsExactly(older);
+    assertThat(store.search(null, null, null, null, target.substring(0, 10), 10)).isEmpty();
+    assertThat(
+            owner.queryForObject(
+                "SELECT indexdef FROM pg_indexes WHERE indexname = 'audit_entries_target'",
+                String.class))
+        .contains("(target, occurred_at DESC)");
   }
 
   @Test

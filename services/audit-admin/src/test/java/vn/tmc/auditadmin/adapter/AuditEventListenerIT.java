@@ -97,6 +97,6 @@ class AuditEventListenerIT {
 
     await().atMost(Duration.ofSeconds(30)).until(() -> store.count() == before + 3);
     await().atMost(Duration.ofSeconds(10)).until(() -> processed(fromUserQr.messageId()) == 1);
-    assertThat(store.search(null, null, "LOGIN_LOCKED", null, 10)).hasSize(1);
+    assertThat(store.search(null, null, "LOGIN_LOCKED", null, null, 10)).hasSize(1);
   }
 }
