@@ -28,13 +28,14 @@ public class InMemoryAuditStore implements IAuditStore {
 
   @Override
   public synchronized List<AuditEntry> search(
-      Instant from, Instant to, String action, String actor, int limit) {
+      Instant from, Instant to, String action, String actor, String target, int limit) {
     return chain.stream()
         .map(Link::entry)
         .filter(e -> from == null || !e.occurredAt().isBefore(from))
         .filter(e -> to == null || e.occurredAt().isBefore(to))
         .filter(e -> action == null || action.equals(e.action()))
         .filter(e -> actor == null || actor.equals(e.actor()))
+        .filter(e -> target == null || target.equals(e.target()))
         .sorted(Comparator.comparing(AuditEntry::occurredAt).reversed())
         .limit(limit)
         .toList();

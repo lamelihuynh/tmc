@@ -79,7 +79,8 @@ public class JdbcAuditStore implements IAuditStore {
   }
 
   @Override
-  public List<AuditEntry> search(Instant from, Instant to, String action, String actor, int limit) {
+  public List<AuditEntry> search(
+      Instant from, Instant to, String action, String actor, String target, int limit) {
     var sql = new StringBuilder("SELECT " + COLUMNS + " FROM audit_entries WHERE true");
     var args = new ArrayList<Object>();
     if (from != null) {
@@ -97,6 +98,10 @@ public class JdbcAuditStore implements IAuditStore {
     if (actor != null) {
       sql.append(" AND actor = ?");
       args.add(actor);
+    }
+    if (target != null) {
+      sql.append(" AND target = ?");
+      args.add(target);
     }
     sql.append(" ORDER BY occurred_at DESC, seq DESC LIMIT ?");
     args.add(limit);

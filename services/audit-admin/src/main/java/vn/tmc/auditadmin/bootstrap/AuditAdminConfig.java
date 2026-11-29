@@ -11,8 +11,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 import vn.tmc.auditadmin.adapter.out.inmem.InMemoryAuditStore;
 import vn.tmc.auditadmin.adapter.out.persistence.JdbcAuditStore;
 import vn.tmc.auditadmin.application.port.in.IAuditQuery;
+import vn.tmc.auditadmin.application.port.in.IRecordAccessDenied;
 import vn.tmc.auditadmin.application.port.out.IAuditStore;
 import vn.tmc.auditadmin.application.usecase.AuditQueryService;
+import vn.tmc.auditadmin.application.usecase.RecordAccessDeniedUseCase;
 import vn.tmc.auditadmin.application.usecase.RecordAuditUseCase;
 import vn.tmc.platform.kernel.IClock;
 import vn.tmc.platform.messaging.IdempotentConsumer;
@@ -42,6 +44,11 @@ public class AuditAdminConfig {
   @Bean
   IAuditQuery auditQuery(IAuditStore store, RecordAuditUseCase record, IClock clock) {
     return new AuditQueryService(store, record, clock);
+  }
+
+  @Bean
+  IRecordAccessDenied recordAccessDenied(RecordAuditUseCase record, IClock clock) {
+    return new RecordAccessDeniedUseCase(record, clock);
   }
 
   /** No database: the log lives in process memory (still hash-chained) and is lost on restart. */

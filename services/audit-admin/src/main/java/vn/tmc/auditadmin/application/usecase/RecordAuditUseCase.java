@@ -14,6 +14,9 @@ import vn.tmc.platform.kernel.EventEnvelope;
  * older producers. The store chains every entry by hash (AC-05).
  */
 public class RecordAuditUseCase {
+  /** audit_entries.target is VARCHAR(256) (Flyway V2). */
+  static final int TARGET_MAX_LENGTH = 256;
+
   private final IAuditStore store;
 
   public RecordAuditUseCase(IAuditStore store) {
@@ -37,7 +40,11 @@ public class RecordAuditUseCase {
             details));
   }
 
-  /** Writes an entry about something that happened inside this service (for example a search). */
+  /**
+   * Writes an entry about something that happened inside this service (for example a search). The
+   * target often echoes caller input (a filter, a path), so it is cut to the stored column width
+   * rather than failing the insert.
+   */
   public void recordLocal(String action, String actor, String target, Instant at) {
     store.append(
         new AuditEntry(
@@ -46,7 +53,13 @@ public class RecordAuditUseCase {
             "audit-admin",
             action,
             actor,
-            target,
+            fit(target),
             Map.of()));
+  }
+
+  static String fit(String target) {
+    return target == null || target.length() <= TARGET_MAX_LENGTH
+        ? target
+        : target.substring(0, TARGET_MAX_LENGTH);
   }
 }
