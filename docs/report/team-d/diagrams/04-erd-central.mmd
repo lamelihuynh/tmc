@@ -1,0 +1,56 @@
+%%{init: {"theme":"base","themeVariables":{"fontFamily":"Segoe UI, Arial","fontSize":"13px","primaryColor":"#f3e8ff","primaryBorderColor":"#8a3ffc","lineColor":"#5b6b7f"}}}%%
+erDiagram
+  EMPLOYEES ||--o{ DEVICES : "tối đa 1 ACTIVE"
+  ATTENDANCE_PROJECTION ||..o{ FRAUD_ALERTS : "attempt_id (logic)"
+  AUDIT_ENTRIES ||--o| AUDIT_ENTRIES : "prev_hash → hash"
+
+  EMPLOYEES {
+    uuid employee_uuid PK "user_qr"
+    varchar status "ACTIVE | INACTIVE"
+    text_array factories
+  }
+  DEVICES {
+    varchar device_id PK "= kid của JWS"
+    uuid employee_uuid "partial UNIQUE khi ACTIVE"
+    text public_key "EC P-256"
+    varchar status
+  }
+  ATTENDANCE_PROJECTION {
+    uuid attempt_id PK "reporting"
+    uuid employee_uuid
+    varchar factory_code
+    varchar direction
+    timestamptz scanned_at
+    bigint aggregate_version "chặn bản cũ"
+  }
+  FRAUD_ALERTS {
+    uuid attempt_id PK
+    varchar rule PK "IMPOSSIBLE_TRAVEL"
+    uuid employee_uuid
+    varchar factory_code
+    varchar other_factory
+    text detail
+  }
+  SYNC_LOG {
+    uuid event_id PK "hr_integration"
+    varchar status "SYNCED | UNKNOWN | RETRY_PENDING ..."
+    int attempts
+    uuid batch_id "Idempotency-Key gửi HR"
+    char attendance_period "YYYY-MM"
+    uuid corrects_event_id
+    timestamptz next_attempt_at "giãn cách"
+  }
+  AUDIT_ENTRIES {
+    bigserial seq PK "audit_admin"
+    uuid entry_id UK
+    varchar action
+    varchar actor
+    varchar target
+    jsonb details
+    char prev_hash UK
+    char hash UK "SHA-256"
+  }
+  PROCESSED_MESSAGES {
+    varchar consumer PK "mỗi DB bên nhận"
+    uuid message_id PK
+  }

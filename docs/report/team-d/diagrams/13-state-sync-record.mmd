@@ -1,0 +1,20 @@
+%%{init: {"theme":"base","themeVariables":{"fontFamily":"Segoe UI, Arial","fontSize":"14px","primaryColor":"#f3e8ff","primaryBorderColor":"#8a3ffc","primaryTextColor":"#2b0c57","lineColor":"#5b6b7f"}}}%%
+stateDiagram-v2
+  direction TB
+  [*] --> IN_PROGRESS : nhận AttendanceConfirmed / Corrected
+  IN_PROGRESS --> SYNCED : HR trả 2xx
+  IN_PROGRESS --> FAILED : HR trả 422
+  IN_PROGRESS --> RETRY_PENDING : HR trả 4xx khác\n(sai token, cấu hình)
+  IN_PROGRESS --> UNKNOWN : timeout, 5xx, 207
+  IN_PROGRESS --> UNKNOWN : tiến trình dừng giữa chừng\n(job thấy treo > 2 phút)
+  UNKNOWN --> SYNCED : tra cứu = ACCEPTED
+  UNKNOWN --> FAILED : tra cứu = REJECTED
+  UNKNOWN --> IN_PROGRESS : tra cứu = NOT_FOUND\n→ gửi lại
+  UNKNOWN --> UNKNOWN : tra cứu chưa rõ\n(giãn cách dài hơn)
+  RETRY_PENDING --> IN_PROGRESS : đến hạn → gửi lại
+  FAILED --> IN_PROGRESS : HR bấm "Gửi lại"
+  SYNCED --> [*]
+  note right of UNKNOWN
+    Không bao giờ coi là lỗi hay là đã gửi:
+    luôn tra cứu HR trước khi gửi lại
+  end note

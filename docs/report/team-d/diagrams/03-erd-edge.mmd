@@ -1,0 +1,47 @@
+%%{init: {"theme":"base","themeVariables":{"fontFamily":"Segoe UI, Arial","fontSize":"13px","primaryColor":"#eef4fb","primaryBorderColor":"#5b8bd1","lineColor":"#5b6b7f"}}}%%
+erDiagram
+  ACCESS_ATTEMPTS ||--o| ATTENDANCE_TRANSACTIONS : "COMMITTED tạo"
+  ATTENDANCE_TRANSACTIONS ||--o{ ATTENDANCE_CORRECTIONS : "được hiệu chỉnh"
+  GATES ||..o{ ACCESS_ATTEMPTS : "gate_id (logic)"
+
+  ACCESS_ATTEMPTS {
+    uuid attempt_id PK "Idempotency-Key"
+    uuid employee_uuid
+    varchar gate_id
+    varchar factory_code
+    varchar direction "ENTRY | EXIT"
+    varchar jti "chỉ mã token"
+    varchar source "ONLINE | OFFLINE | MANUAL"
+    varchar status "máy trạng thái ADR-11"
+    varchar anomaly
+    bigint version
+    timestamptz scanned_at
+  }
+  ATTENDANCE_TRANSACTIONS {
+    uuid attempt_id PK,FK "chống tính công 2 lần"
+    uuid employee_uuid
+    varchar direction
+    timestamptz occurred_at
+  }
+  ATTENDANCE_CORRECTIONS {
+    uuid correction_id PK
+    uuid original_attempt_id FK
+    int revision "UNIQUE với attempt"
+    varchar direction
+    timestamptz occurred_at
+    uuid corrected_by
+  }
+  GATES {
+    varchar gate_id PK
+    varchar factory_code
+    varchar hardware_gate_id UK
+    varchar mode "ENTRY_ONLY | EXIT_ONLY | BIDIRECTIONAL"
+    boolean maintenance
+  }
+  OUTBOX_EVENTS {
+    bigserial seq PK
+    uuid message_id UK
+    varchar event_type
+    jsonb envelope
+    varchar publish_status "PENDING | PUBLISHED"
+  }

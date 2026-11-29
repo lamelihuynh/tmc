@@ -84,4 +84,27 @@ class LoginApiTest {
                 .content("{\"username\":\"nv001\"}"))
         .andExpect(status().isBadRequest());
   }
+
+  /** The dev executive of the dashboard demo (FR-25): password only, every factory. */
+  @Test
+  void should_sign_in_the_dev_executive_with_all_factories_and_no_mfa() throws Exception {
+    var body =
+        mvc.perform(
+                post("/auth/v1/login")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"username\":\"exec1\",\"password\":\"dev-only-change-me\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("GRANTED"))
+            .andExpect(jsonPath("$.roles[0]").value("EXECUTIVE"))
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    var jwks = mvc.perform(get("/.well-known/jwks.json")).andReturn().getResponse();
+
+    var principal =
+        JwtPrincipalVerifier.fromJwksJson(jwks.getContentAsString(), IClock.system())
+            .verify(json.readTree(body).get("accessToken").asText());
+    assertThat(principal.roles()).containsExactly(Role.EXECUTIVE);
+    assertThat(principal.scope().allFactories()).isTrue();
+  }
 }
