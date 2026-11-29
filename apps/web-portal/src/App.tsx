@@ -3,8 +3,12 @@ import { Link, NavLink, Navigate, Route, Routes, useNavigate } from 'react-route
 import { setUnauthenticatedHandler } from './lib/api'
 import { ALL_ROLES, type DevIdentity, type Role, loadIdentity, saveIdentity } from './lib/identity'
 import { type Session, loadSession, saveSession } from './lib/session'
+import AdminAudit from './pages/AdminAudit'
+import ExecutiveDashboard from './pages/ExecutiveDashboard'
+import HrAnomalies from './pages/HrAnomalies'
 import HrReconciliation from './pages/HrReconciliation'
 import Login from './pages/Login'
+import Reports from './pages/Reports'
 import SecurityGates from './pages/SecurityGates'
 import SupervisionPresence from './pages/SupervisionPresence'
 
@@ -94,7 +98,11 @@ export default function App() {
         <nav>
           <NavLink to="/security/gates">Bảo vệ: cổng</NavLink>
           <NavLink to="/supervision/presence">Quản lý: hiện diện</NavLink>
-          <NavLink to="/hr/reconciliation">HR: đối soát</NavLink>
+          <NavLink to="/reports/attendance">Báo cáo chấm công</NavLink>
+          <NavLink to="/hr/reconciliation">HR: đồng bộ</NavLink>
+          <NavLink to="/hr/anomalies">HR: bất thường</NavLink>
+          <NavLink to="/admin/audit">Admin: kiểm toán</NavLink>
+          <NavLink to="/executive/dashboard">Lãnh đạo: tổng quan</NavLink>
         </nav>
         {session ? (
           <SessionBar session={session} onSignOut={signOut} />
@@ -111,7 +119,11 @@ export default function App() {
           <Route path="/login" element={<Login onSignedIn={signIn} />} />
           <Route path="/security/gates" element={<SecurityGates />} />
           <Route path="/supervision/presence" element={<SupervisionPresence />} />
+          <Route path="/reports/attendance" element={<Reports />} />
           <Route path="/hr/reconciliation" element={<HrReconciliation />} />
+          <Route path="/hr/anomalies" element={<HrAnomalies />} />
+          <Route path="/admin/audit" element={<AdminAudit />} />
+          <Route path="/executive/dashboard" element={<ExecutiveDashboard />} />
         </Routes>
       </main>
     </div>
