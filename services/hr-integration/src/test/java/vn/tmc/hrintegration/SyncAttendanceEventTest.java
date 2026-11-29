@@ -115,13 +115,22 @@ class SyncAttendanceEventTest {
   }
 
   @Test
-  void should_let_only_a_system_admin_watch_the_sync_state() {
-    var monitoring = new SyncMonitoringService(log);
+  void should_let_hr_staff_and_system_admin_watch_the_sync_state_and_no_one_else() {
+    var monitoring =
+        new SyncMonitoringService(log, new PayrollDeadlineCheck(log, IClock.system()), sync);
     var admin = new Principal(UUID.randomUUID(), Set.of(Role.SYSTEM_ADMIN), DataScope.all());
     var hrStaff = new Principal(UUID.randomUUID(), Set.of(Role.HR_STAFF), DataScope.all());
+    var supervisor =
+        new Principal(UUID.randomUUID(), Set.of(Role.PRODUCTION_SUPERVISOR), DataScope.all());
 
     assertThat(monitoring.byStatus(admin, SyncStatus.SYNCED)).isEmpty();
-    assertThatThrownBy(() -> monitoring.byStatus(hrStaff, SyncStatus.SYNCED))
+    assertThat(monitoring.byStatus(hrStaff, SyncStatus.SYNCED)).isEmpty();
+    assertThat(monitoring.deadline(hrStaff).outstandingTotal()).isZero();
+    assertThatThrownBy(() -> monitoring.byStatus(supervisor, SyncStatus.SYNCED))
+        .isInstanceOf(AccessDeniedException.class);
+    assertThatThrownBy(() -> monitoring.deadline(supervisor))
+        .isInstanceOf(AccessDeniedException.class);
+    assertThatThrownBy(() -> monitoring.resend(supervisor, UUID.randomUUID()))
         .isInstanceOf(AccessDeniedException.class);
   }
 

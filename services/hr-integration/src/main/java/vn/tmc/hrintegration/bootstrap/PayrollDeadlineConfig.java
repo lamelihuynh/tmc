@@ -6,19 +6,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
-import vn.tmc.hrintegration.application.port.out.ISyncLogRepository;
 import vn.tmc.hrintegration.application.usecase.PayrollDeadlineCheck;
-import vn.tmc.platform.kernel.IClock;
 
 @Configuration
 @EnableScheduling
 public class PayrollDeadlineConfig {
   private static final Logger LOG = LoggerFactory.getLogger(PayrollDeadlineConfig.class);
-
-  @Bean
-  PayrollDeadlineCheck payrollDeadlineCheck(ISyncLogRepository log, IClock clock) {
-    return new PayrollDeadlineCheck(log, clock);
-  }
 
   @Bean
   DeadlineJob payrollDeadlineJob(PayrollDeadlineCheck check) {
