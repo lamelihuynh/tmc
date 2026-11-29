@@ -2,7 +2,17 @@
   "name": "tmc-docs-tools",
   "private": true,
   "type": "module",
-  "description": "Regenerates the screenshots and the walkthrough GIF in docs/screenshots from the running app.",
-  "scripts": { "capture": "node capture-screenshots.mjs" },
-  "dependencies": { "gifenc": "1.0.3", "pngjs": "7.0.0", "puppeteer-core": "23.9.0" }
+  "description": "Regenerates the screenshots, the walkthrough GIF and the demo video (docs/demo) from the running app.",
+  "scripts": {
+    "capture": "node capture-screenshots.mjs",
+    "record-demo": "node record-demo.mjs"
+  },
+  "dependencies": {
+    "gifenc": "1.0.3",
+    "pngjs": "7.0.0",
+    "puppeteer-core": "23.9.0"
+  },
+  "devDependencies": {
+    "playwright": "1.64.1"
+  }
 }
