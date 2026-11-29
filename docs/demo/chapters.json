@@ -1,0 +1,42 @@
+[
+  {
+    "at": "0:00",
+    "title": "Mở đầu: hệ thống TMC"
+  },
+  {
+    "at": "0:07",
+    "title": "Kiến trúc tổng thể"
+  },
+  {
+    "at": "0:18",
+    "title": "App nhân viên: đăng nhập, đăng ký thiết bị, mã QR động"
+  },
+  {
+    "at": "0:59",
+    "title": "Quét tại cổng: hợp lệ, dùng lại, QR chứa tên"
+  },
+  {
+    "at": "2:04",
+    "title": "Kiosk tại cổng"
+  },
+  {
+    "at": "2:32",
+    "title": "Portal: quản đốc xem hiện diện, cảnh báo gian lận, báo cáo"
+  },
+  {
+    "at": "4:05",
+    "title": "HR: đồng bộ HR/Payroll, hạn ngày 1, bất thường offline"
+  },
+  {
+    "at": "4:57",
+    "title": "Admin: nhật ký kiểm toán và chuỗi băm"
+  },
+  {
+    "at": "5:43",
+    "title": "Lãnh đạo: dashboard tổng hợp; phiên hết hạn trả 401"
+  },
+  {
+    "at": "6:25",
+    "title": "Tổng kết kết quả kiểm thử"
+  }
+]
