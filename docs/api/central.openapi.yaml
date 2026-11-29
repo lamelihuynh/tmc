@@ -91,15 +91,16 @@ paths:
         "403": { description: Không phải SYSTEM_ADMIN }
   /admin/v1/audit:
     get:
-      summary: Tra cứu audit (UC-11). Chỉ đọc; KHÔNG có POST, PUT, PATCH, DELETE. Chỉ SYSTEM_ADMIN. Việc tra cứu cũng bị ghi audit
+      summary: "Tra cứu audit (UC-11). Chỉ đọc; KHÔNG có POST, PUT, PATCH, DELETE. Chỉ SYSTEM_ADMIN. Việc tra cứu cũng bị ghi audit (AUDIT_QUERIED, target = tóm tắt bộ lọc)"
       parameters:
-        - { name: from, in: query, schema: { type: string, format: date-time } }
-        - { name: to, in: query, schema: { type: string, format: date-time } }
-        - { name: action, in: query, schema: { type: string } }
-        - { name: actor, in: query, schema: { type: string } }
+        - $ref: "#/components/parameters/AuditFrom"
+        - $ref: "#/components/parameters/AuditTo"
+        - $ref: "#/components/parameters/AuditAction"
+        - $ref: "#/components/parameters/AuditActor"
+        - $ref: "#/components/parameters/AuditTarget"
       responses:
         "200":
-          description: Tối đa 500 dòng, theo thời gian
+          description: Tối đa 500 dòng, mới nhất trước
           content:
             application/json:
               schema:
@@ -115,7 +116,32 @@ paths:
                     target: { type: string }
                     details: { type: object, additionalProperties: { type: string } }
         "401": { description: Chưa đăng nhập hoặc token không hợp lệ }
-        "403": { description: Không phải SYSTEM_ADMIN }
+        "403": { description: "Không phải SYSTEM_ADMIN. Lần bị từ chối được ghi audit (AUDIT_ACCESS_DENIED)" }
+  /admin/v1/audit/export:
+    get:
+      summary: "Xuất audit ra CSV (FR-27, UC-11). Cùng bộ lọc với tra cứu. Chỉ SYSTEM_ADMIN. Việc xuất cũng bị ghi audit (AUDIT_EXPORTED, target = tóm tắt bộ lọc)"
+      description: |
+        CSV theo RFC 4180, UTF-8, xuống dòng CRLF, có dòng tiêu đề. Cột: `occurredAt, source, action, actor,
+        target, details`; `details` là JSON gọn (khóa sắp xếp). Ô có dấu nháy kép, dấu phẩy hoặc xuống dòng được
+        đặt trong nháy kép (nháy kép bên trong nhân đôi). Ô bắt đầu bằng `=`, `+`, `-`, `@`, tab hoặc CR được thêm
+        dấu `'` ở đầu để bảng tính không chạy như công thức. Tối đa 5000 dòng mới nhất.
+      parameters:
+        - $ref: "#/components/parameters/AuditFrom"
+        - $ref: "#/components/parameters/AuditTo"
+        - $ref: "#/components/parameters/AuditAction"
+        - $ref: "#/components/parameters/AuditActor"
+        - $ref: "#/components/parameters/AuditTarget"
+      responses:
+        "200":
+          description: Tệp CSV, mới nhất trước
+          headers:
+            Content-Disposition: { schema: { type: string }, example: 'attachment; filename="audit-export.csv"' }
+          content:
+            text/csv:
+              schema: { type: string }
+              example: "occurredAt,source,action,actor,target,details\r\n2026-11-20T01:02:03.456Z,gate-station,MANUAL_OPEN_REQUESTED,0192a1c0-0000-7000-8000-00000000a001,BD-GATE-01,\"{\"\"reasonCode\"\":\"\"R1\"\"}\"\r\n"
+        "401": { description: Chưa đăng nhập hoặc token không hợp lệ }
+        "403": { description: "Không phải SYSTEM_ADMIN. Lần bị từ chối được ghi audit (AUDIT_ACCESS_DENIED)" }
   /admin/v1/audit/verification:
     get:
       summary: "Tính lại chuỗi băm của toàn bộ nhật ký audit (AC-05, ADR-16). Chỉ SYSTEM_ADMIN. Việc kiểm tra cũng bị ghi audit (AUDIT_CHAIN_VERIFIED)"
@@ -132,7 +158,7 @@ paths:
                   checked: { type: integer, format: int64, description: "Số dòng đã kiểm, tới dòng hỏng đầu tiên" }
                   brokenAt: { type: integer, format: int64, nullable: true, description: "seq của dòng hỏng đầu tiên, null nếu nguyên vẹn" }
         "401": { description: Chưa đăng nhập hoặc token không hợp lệ }
-        "403": { description: Không phải SYSTEM_ADMIN }
+        "403": { description: "Không phải SYSTEM_ADMIN. Lần bị từ chối được ghi audit (AUDIT_ACCESS_DENIED)" }
   /auth/v1/login:
     post:
       summary: "Đăng nhập, cấp JWT ES256 15 phút. Hợp đồng đầy đủ (claim, JWKS, lỗi) ở identity.openapi.yaml"
@@ -157,5 +183,11 @@ paths:
       responses:
         "200": { description: JWKS, content: { application/json: { schema: { $ref: "identity.openapi.yaml#/components/schemas/Jwks" } } } }
 components:
+  parameters:
+    AuditFrom: { name: from, in: query, description: "Cận dưới, tính cả", schema: { type: string, format: date-time } }
+    AuditTo: { name: to, in: query, description: "Cận trên, không tính", schema: { type: string, format: date-time } }
+    AuditAction: { name: action, in: query, description: "Khớp chính xác; để trống là mọi giá trị", schema: { type: string } }
+    AuditActor: { name: actor, in: query, description: "Khớp chính xác; để trống là mọi giá trị", schema: { type: string } }
+    AuditTarget: { name: target, in: query, description: "Khớp chính xác (vd mã cổng, thiết bị); để trống là mọi giá trị", schema: { type: string } }
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
