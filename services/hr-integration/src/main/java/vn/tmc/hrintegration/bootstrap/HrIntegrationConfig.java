@@ -18,6 +18,7 @@ import vn.tmc.hrintegration.adapter.out.persistence.JdbcSyncLogRepository;
 import vn.tmc.hrintegration.application.port.in.ISyncMonitoring;
 import vn.tmc.hrintegration.application.port.out.IHrPayrollPort;
 import vn.tmc.hrintegration.application.port.out.ISyncLogRepository;
+import vn.tmc.hrintegration.application.usecase.PayrollDeadlineCheck;
 import vn.tmc.hrintegration.application.usecase.SyncAttendanceEventUseCase;
 import vn.tmc.hrintegration.application.usecase.SyncMonitoringService;
 import vn.tmc.platform.kernel.IClock;
@@ -96,8 +97,14 @@ public class HrIntegrationConfig {
   }
 
   @Bean
-  ISyncMonitoring syncMonitoring(ISyncLogRepository log) {
-    return new SyncMonitoringService(log);
+  PayrollDeadlineCheck payrollDeadlineCheck(ISyncLogRepository log, IClock clock) {
+    return new PayrollDeadlineCheck(log, clock);
+  }
+
+  @Bean
+  ISyncMonitoring syncMonitoring(
+      ISyncLogRepository log, PayrollDeadlineCheck deadline, SyncAttendanceEventUseCase sync) {
+    return new SyncMonitoringService(log, deadline, sync);
   }
 
   /** No database: the sync log lives in process memory and is lost on restart. */

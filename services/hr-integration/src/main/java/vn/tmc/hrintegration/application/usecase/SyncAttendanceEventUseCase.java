@@ -7,6 +7,8 @@ import java.time.ZoneId;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import vn.tmc.hrintegration.application.port.in.ResendNotAllowedException;
+import vn.tmc.hrintegration.application.port.in.SyncRecordNotFoundException;
 import vn.tmc.hrintegration.application.port.out.IHrPayrollPort;
 import vn.tmc.hrintegration.application.port.out.IHrPayrollPort.Submission;
 import vn.tmc.hrintegration.application.port.out.ISyncLogRepository;
@@ -28,7 +30,8 @@ import vn.tmc.platform.kernel.IClock;
  *       attemptId. It is sent whatever the state of the line it corrects: HR applies a correction
  *       over the line it names whatever the arrival order (hr-payroll.openapi.yaml).
  *   <li>Nothing waits on a redelivery: {@link #retryDue} (scheduled) retries UNKNOWN and
- *       RETRY_PENDING rows with backoff, and IN_PROGRESS rows left by a stopped process.
+ *       RETRY_PENDING rows with backoff, and IN_PROGRESS rows left by a stopped process. {@link
+ *       #resend} lets a person trigger the same path at once (FR-30).
  * </ul>
  */
 public class SyncAttendanceEventUseCase {
@@ -108,14 +111,57 @@ public class SyncAttendanceEventUseCase {
     var now = clock.now();
     var due = log.dueForRetry(now, now.minus(STUCK_AFTER), limit);
     for (var record : due) {
-      try {
-        reconcile(record);
-      } catch (RuntimeException e) {
-        LOG.warn("HR sync retry of {} failed: {}", record.eventId(), e.toString());
-        log.save(record.retryLater(record.status(), e.toString(), clock.now()));
-      }
+      attempt(record, () -> reconcile(record));
     }
     return due.size();
+  }
+
+  /**
+   * Manual resend (FR-30): a person asked to try this row again now instead of waiting for the
+   * backoff. Nothing here can create a duplicate at HR: the batch keeps its batchId, which is the
+   * Idempotency-Key and the event_id HR stores.
+   *
+   * <ul>
+   *   <li>UNKNOWN and RETRY_PENDING take the path of the reconcile job: UNKNOWN is looked up at HR
+   *       first and only resent if HR answers NOT_FOUND.
+   *   <li>FAILED means HR rejected the data, and the job never retries it on its own. Here a human
+   *       decided to try again (for instance after the data or HR's master data was fixed), so it
+   *       is sent again without a lookup, which would only repeat the rejection. If HR keeps the
+   *       earlier answer under the same key, the row stays FAILED.
+   * </ul>
+   *
+   * @return the row after the attempt
+   * @throws SyncRecordNotFoundException no row for {@code eventId}
+   * @throws ResendNotAllowedException SYNCED, IN_PROGRESS (a send is running or a stopped one is
+   *     for the job to look up), PENDING, or no stored line
+   */
+  public synchronized SyncRecord resend(UUID eventId) {
+    var record = log.find(eventId).orElseThrow(() -> new SyncRecordNotFoundException(eventId));
+    switch (record.status()) {
+      case UNKNOWN, RETRY_PENDING, FAILED -> {}
+      default ->
+          throw new ResendNotAllowedException(
+              eventId, record.status(), "status is " + record.status());
+    }
+    if (record.line() == null) {
+      throw new ResendNotAllowedException(eventId, record.status(), "no stored payroll line");
+    }
+    if (record.status() == SyncStatus.FAILED) {
+      attempt(record, () -> send(record));
+    } else {
+      attempt(record, () -> reconcile(record));
+    }
+    return log.find(eventId).orElseThrow();
+  }
+
+  /** Runs one retry; an unexpected error keeps the row's status and schedules the next try. */
+  private void attempt(SyncRecord record, Runnable retry) {
+    try {
+      retry.run();
+    } catch (RuntimeException e) {
+      LOG.warn("HR sync retry of {} failed: {}", record.eventId(), e.toString());
+      log.save(record.retryLater(record.status(), e.toString(), clock.now()));
+    }
   }
 
   private void reconcile(SyncRecord record) {
