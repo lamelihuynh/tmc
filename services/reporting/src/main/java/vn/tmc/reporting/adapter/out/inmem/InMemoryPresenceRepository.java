@@ -30,6 +30,11 @@ public class InMemoryPresenceRepository implements IPresenceRepository {
         (stored, candidate) -> candidate.replaces(stored) ? candidate : stored);
   }
 
+  /** The stored version of every scan, for the report aggregates of the same package. */
+  List<ScanRecord> snapshot() {
+    return List.copyOf(scans.values());
+  }
+
   @Override
   public Optional<Presence> find(UUID employeeUuid, String factoryCode) {
     return scans.values().stream()

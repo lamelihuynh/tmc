@@ -1,6 +1,7 @@
 package vn.tmc.reporting.adapter.out.persistence;
 
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -48,5 +49,19 @@ public class JdbcFraudAlertStore implements IFraudAlertStore {
         factoryCode,
         factoryCode,
         limit);
+  }
+
+  @Override
+  public long countInvolving(String factoryCode, Instant from, Instant toExclusive) {
+    Long count =
+        jdbc.queryForObject(
+            "SELECT count(*) FROM fraud_alerts WHERE (factory_code = ? OR other_factory = ?)"
+                + " AND occurred_at >= ? AND occurred_at < ?",
+            Long.class,
+            factoryCode,
+            factoryCode,
+            Timestamp.from(from),
+            Timestamp.from(toExclusive));
+    return count == null ? 0 : count;
   }
 }

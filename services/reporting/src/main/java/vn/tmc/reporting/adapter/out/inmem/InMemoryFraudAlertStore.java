@@ -1,5 +1,6 @@
 package vn.tmc.reporting.adapter.out.inmem;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -28,5 +29,13 @@ public class InMemoryFraudAlertStore implements IFraudAlertStore {
         .sorted(Comparator.comparing(FraudAlert::at).reversed())
         .limit(limit)
         .toList();
+  }
+
+  @Override
+  public synchronized long countInvolving(String factoryCode, Instant from, Instant toExclusive) {
+    return alerts.stream()
+        .filter(a -> a.factoryCode().equals(factoryCode) || a.otherFactory().equals(factoryCode))
+        .filter(a -> !a.at().isBefore(from) && a.at().isBefore(toExclusive))
+        .count();
   }
 }

@@ -21,7 +21,7 @@ import vn.tmc.reporting.domain.ScanRecord;
  * correction of an earlier scan never overrides a later scan, because presence is the latest
  * scannedAt. After each scan the fraud rules (ADR-12 R4) compare it with the employee's latest pass
  * in every other factory; a finding is stored as a FraudAlert for HR and logged, nothing is
- * deleted. TODO Team D: dashboard aggregates (FR-24, FR-25), export (FR-28).
+ * deleted. The reports and the dashboard (FR-24, FR-25, FR-28) read the same stored scans.
  */
 public class ProjectAttendanceEventUseCase {
   private static final Logger LOG = LoggerFactory.getLogger(ProjectAttendanceEventUseCase.class);

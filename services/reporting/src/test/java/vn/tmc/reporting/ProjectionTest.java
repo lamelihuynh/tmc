@@ -4,11 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import vn.tmc.platform.kernel.EventEnvelope;
 import vn.tmc.platform.kernel.Ids;
@@ -18,10 +18,12 @@ import vn.tmc.platform.security.AccessDeniedException;
 import vn.tmc.platform.security.DataScope;
 import vn.tmc.platform.security.Principal;
 import vn.tmc.platform.security.Role;
+import vn.tmc.reporting.adapter.out.inmem.InMemoryAttendanceReportQuery;
 import vn.tmc.reporting.adapter.out.inmem.InMemoryFraudAlertStore;
 import vn.tmc.reporting.adapter.out.inmem.InMemoryPresenceRepository;
 import vn.tmc.reporting.application.usecase.ProjectAttendanceEventUseCase;
 import vn.tmc.reporting.application.usecase.ReportingQueryService;
+import vn.tmc.reporting.domain.DailyAttendance;
 import vn.tmc.reporting.domain.ImpossibleTravelRule;
 
 class ProjectionTest {
@@ -31,6 +33,15 @@ class ProjectionTest {
       new ProjectAttendanceEventUseCase(
           repo, List.of(new ImpossibleTravelRule(ImpossibleTravelRule.DEFAULT_WINDOW)), alerts);
   private final UUID employee = UUID.randomUUID();
+
+  private ReportingQueryService reporting() {
+    return new ReportingQueryService(
+        repo,
+        alerts,
+        new InMemoryAttendanceReportQuery(repo),
+        (actor, factory, period, rows) -> {},
+        Instant::now);
+  }
 
   private EventEnvelope confirmed(String direction, long version, String at) {
     return new EventEnvelope(
@@ -55,7 +66,7 @@ class ProjectionTest {
             UUID.randomUUID(),
             Set.of(Role.PRODUCTION_SUPERVISOR),
             new DataScope(Set.of("BD"), Set.of(), Set.of(), false));
-    var query = new ReportingQueryService(repo, alerts);
+    var query = reporting();
     assertThat(query.whoIsInside(supervisor, "BD")).hasSize(1);
 
     projection.handle(confirmed("EXIT", 2, "2026-11-09T14:45:00Z"));
@@ -124,7 +135,7 @@ class ProjectionTest {
 
   @Test
   void should_forbid_reading_another_factory_or_with_the_wrong_role() {
-    var query = new ReportingQueryService(repo, alerts);
+    var query = reporting();
     var bdSupervisor =
         new Principal(
             UUID.randomUUID(),
@@ -164,7 +175,7 @@ class ProjectionTest {
             UUID.randomUUID(),
             Set.of(Role.HR_STAFF),
             new DataScope(Set.of("LA"), Set.of(), Set.of(), false));
-    var found = new ReportingQueryService(repo, alerts).fraudAlerts(hr, "LA");
+    var found = reporting().fraudAlerts(hr, "LA");
 
     assertThat(found)
         .singleElement()
@@ -193,10 +204,30 @@ class ProjectionTest {
     assertThat(alerts.involving("BD", 10)).isEmpty();
   }
 
-  @Disabled(
-      "TODO Team D (FR-24, FR-28): attendance report per group/shift/factory and role-limited export")
+  /**
+   * FR-24, partial: the report is per factory and period. A group or shift report is not available,
+   * because the attendance events carry no group, shift or roster. More cases in
+   * ReportsAndDashboardTest.
+   */
   @Test
-  void should_build_a_group_attendance_report_within_the_role_scope() {}
+  void should_build_a_factory_and_period_attendance_report_within_the_role_scope_without_groups() {
+    projection.handle(entryAt("BD", "2026-11-09T06:45:00Z"));
+    projection.handle(entryAt("BD", "2026-11-09T17:00:00Z")); // 00:00 on the 10th in Viet Nam
+    var bdSupervisor =
+        new Principal(
+            UUID.randomUUID(),
+            Set.of(Role.PRODUCTION_SUPERVISOR),
+            new DataScope(Set.of("BD"), Set.of(), Set.of(), false));
+    var from = LocalDate.parse("2026-11-09");
+    var to = LocalDate.parse("2026-11-10");
+
+    var report = reporting().attendanceReport(bdSupervisor, "BD", from, to);
+
+    assertThat(report.days())
+        .containsExactly(new DailyAttendance(from, 1, 1, 0), new DailyAttendance(to, 1, 1, 0));
+    assertThatThrownBy(() -> reporting().attendanceReport(bdSupervisor, "LA", from, to))
+        .isInstanceOf(AccessDeniedException.class);
+  }
 
   @Test
   void should_apply_a_correction_event_on_top_of_the_original() {

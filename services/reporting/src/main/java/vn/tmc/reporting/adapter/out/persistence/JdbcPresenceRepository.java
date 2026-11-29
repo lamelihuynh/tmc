@@ -18,8 +18,7 @@ import vn.tmc.reporting.domain.ScanRecord;
  */
 public class JdbcPresenceRepository implements IPresenceRepository {
   /** Same order as InMemoryPresenceRepository.LATEST_FIRST. */
-  private static final String LATEST_FIRST =
-      "scanned_at DESC, aggregate_version DESC, attempt_id DESC";
+  static final String LATEST_FIRST = "scanned_at DESC, aggregate_version DESC, attempt_id DESC";
 
   private final JdbcTemplate jdbc;
 

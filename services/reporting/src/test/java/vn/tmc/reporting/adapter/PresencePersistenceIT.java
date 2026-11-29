@@ -4,7 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -19,12 +22,20 @@ import vn.tmc.platform.kernel.EventEnvelope;
 import vn.tmc.platform.kernel.Ids;
 import vn.tmc.platform.messaging.IdempotentConsumer;
 import vn.tmc.platform.messaging.ProcessedMessageStore;
+import vn.tmc.platform.security.DataScope;
+import vn.tmc.platform.security.Principal;
+import vn.tmc.platform.security.Role;
 import vn.tmc.platform.testsupport.TmcContainers;
+import vn.tmc.reporting.adapter.out.persistence.JdbcAttendanceReportQuery;
 import vn.tmc.reporting.adapter.out.persistence.JdbcPresenceRepository;
+import vn.tmc.reporting.application.port.in.IReporting;
+import vn.tmc.reporting.application.port.out.IAttendanceReportQuery;
 import vn.tmc.reporting.application.port.out.IFraudAlertStore;
 import vn.tmc.reporting.application.port.out.IPresenceRepository;
 import vn.tmc.reporting.application.usecase.ProjectAttendanceEventUseCase;
 import vn.tmc.reporting.bootstrap.ReportingApplication;
+import vn.tmc.reporting.domain.DailyAttendance;
+import vn.tmc.reporting.domain.ReportPeriod;
 
 /**
  * D-04: the presence read model is in PostgreSQL and shares the dedup transaction. Presence
@@ -63,6 +74,23 @@ class PresencePersistenceIT {
         "attendance-edge",
         "BD",
         "BD-GATE-01",
+        Map.of(
+            "employeeUuid", employee.toString(), "direction", direction, "scannedAt", scannedAt));
+  }
+
+  private static EventEnvelope scan(
+      UUID employee, String factory, String direction, String scannedAt) {
+    return new EventEnvelope(
+        Ids.uuidV7(),
+        "AttendanceConfirmed",
+        1,
+        Ids.uuidV7(),
+        5,
+        Instant.parse(scannedAt),
+        "it",
+        "attendance-edge",
+        factory,
+        factory + "-GATE-01",
         Map.of(
             "employeeUuid", employee.toString(), "direction", direction, "scannedAt", scannedAt));
   }
@@ -130,6 +158,49 @@ class PresencePersistenceIT {
               a -> {
                 assertThat(a.attemptId()).isEqualTo(la.eventId());
                 assertThat(a.otherFactory()).isEqualTo("BD");
+              });
+    }
+  }
+
+  /** FR-24, FR-25: the report and the dashboard read the projected rows on PostgreSQL. */
+  @Test
+  void should_build_the_report_and_the_dashboard_from_the_projected_scans() {
+    var employee = UUID.randomUUID();
+    var hr = new Principal(UUID.randomUUID(), Set.of(Role.HR_STAFF), DataScope.all());
+    var executive = new Principal(UUID.randomUUID(), Set.of(Role.EXECUTIVE), DataScope.all());
+    var now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+    var today = ReportPeriod.dayOf(now);
+    try (var reporting = startReporting()) {
+      assertThat(reporting.getBean(IAttendanceReportQuery.class))
+          .isInstanceOf(JdbcAttendanceReportQuery.class);
+      var consumer = reporting.getBean(IdempotentConsumer.class);
+      // 23:30 on 1 October and 00:10 on 2 October in Viet Nam, in a factory of this test only
+      consumer.accept(scan(employee, "RPT", "ENTRY", "2026-10-01T16:30:00Z"));
+      consumer.accept(scan(employee, "RPT", "EXIT", "2026-10-01T17:10:00Z"));
+      consumer.accept(scan(employee, "RPT", "ENTRY", now.toString()));
+      var api = reporting.getBean(IReporting.class);
+
+      var report =
+          api.attendanceReport(
+              hr, "RPT", LocalDate.parse("2026-10-01"), LocalDate.parse("2026-10-03"));
+      assertThat(report.days())
+          .containsExactly(
+              new DailyAttendance(LocalDate.parse("2026-10-01"), 1, 1, 0),
+              new DailyAttendance(LocalDate.parse("2026-10-02"), 0, 0, 1),
+              DailyAttendance.empty(LocalDate.parse("2026-10-03")));
+
+      var dashboard = api.dashboard(executive, today, today);
+      assertThat(dashboard.factories())
+          .filteredOn(f -> f.factoryCode().equals("RPT"))
+          .singleElement()
+          .satisfies(
+              f -> {
+                assertThat(f.employeesPresentToday()).isEqualTo(1);
+                assertThat(f.entriesToday()).isEqualTo(1);
+                assertThat(f.insideNow()).isEqualTo(1);
+                assertThat(f.fraudAlertsInPeriod()).isZero();
+                assertThat(f.hourlyTraffic()).hasSize(24);
+                assertThat(f.hourlyTraffic().get(ReportPeriod.hourOf(now)).entries()).isEqualTo(1);
               });
     }
   }
