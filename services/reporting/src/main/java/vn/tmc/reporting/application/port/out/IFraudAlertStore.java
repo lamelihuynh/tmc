@@ -1,5 +1,6 @@
 package vn.tmc.reporting.application.port.out;
 
+import java.time.Instant;
 import java.util.List;
 import vn.tmc.reporting.domain.FraudAlert;
 
@@ -12,4 +13,7 @@ public interface IFraudAlertStore {
 
   /** Alerts that involve the factory (either side), newest first. */
   List<FraudAlert> involving(String factoryCode, int limit);
+
+  /** How many alerts involve the factory (either side) with {@code from <= at < toExclusive}. */
+  long countInvolving(String factoryCode, Instant from, Instant toExclusive);
 }

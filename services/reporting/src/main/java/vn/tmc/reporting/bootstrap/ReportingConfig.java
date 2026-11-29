@@ -8,15 +8,21 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
+import vn.tmc.platform.kernel.IClock;
 import vn.tmc.platform.messaging.IdempotentConsumer;
 import vn.tmc.platform.messaging.ProcessedMessageStore;
+import vn.tmc.reporting.adapter.out.inmem.InMemoryAttendanceReportQuery;
 import vn.tmc.reporting.adapter.out.inmem.InMemoryFraudAlertStore;
 import vn.tmc.reporting.adapter.out.inmem.InMemoryPresenceRepository;
+import vn.tmc.reporting.adapter.out.logging.Slf4jReportExportLog;
+import vn.tmc.reporting.adapter.out.persistence.JdbcAttendanceReportQuery;
 import vn.tmc.reporting.adapter.out.persistence.JdbcFraudAlertStore;
 import vn.tmc.reporting.adapter.out.persistence.JdbcPresenceRepository;
 import vn.tmc.reporting.application.port.in.IReporting;
+import vn.tmc.reporting.application.port.out.IAttendanceReportQuery;
 import vn.tmc.reporting.application.port.out.IFraudAlertStore;
 import vn.tmc.reporting.application.port.out.IPresenceRepository;
+import vn.tmc.reporting.application.port.out.IReportExportLog;
 import vn.tmc.reporting.application.usecase.ProjectAttendanceEventUseCase;
 import vn.tmc.reporting.application.usecase.ReportingQueryService;
 import vn.tmc.reporting.domain.FraudRule;
@@ -47,8 +53,19 @@ public class ReportingConfig {
   }
 
   @Bean
-  IReporting reporting(IPresenceRepository presences, IFraudAlertStore alerts) {
-    return new ReportingQueryService(presences, alerts);
+  IReporting reporting(
+      IPresenceRepository presences,
+      IFraudAlertStore alerts,
+      IAttendanceReportQuery reports,
+      IReportExportLog exportLog,
+      IClock clock) {
+    return new ReportingQueryService(presences, alerts, reports, exportLog, clock);
+  }
+
+  /** FR-28: exports are only logged; see IReportExportLog for the limitation. */
+  @Bean
+  IReportExportLog reportExportLog() {
+    return new Slf4jReportExportLog();
   }
 
   /** No database: the read model lives in process memory and is lost on restart. */
@@ -56,13 +73,18 @@ public class ReportingConfig {
   @Profile({"inmem", "local"})
   static class InMemory {
     @Bean
-    IPresenceRepository presenceRepository() {
+    InMemoryPresenceRepository presenceRepository() {
       return new InMemoryPresenceRepository();
     }
 
     @Bean
     IFraudAlertStore fraudAlertStore() {
       return new InMemoryFraudAlertStore();
+    }
+
+    @Bean
+    IAttendanceReportQuery attendanceReportQuery(InMemoryPresenceRepository scans) {
+      return new InMemoryAttendanceReportQuery(scans);
     }
   }
 
@@ -82,6 +104,11 @@ public class ReportingConfig {
     @Bean
     IFraudAlertStore fraudAlertStore(JdbcTemplate jdbc) {
       return new JdbcFraudAlertStore(jdbc);
+    }
+
+    @Bean
+    IAttendanceReportQuery attendanceReportQuery(JdbcTemplate jdbc) {
+      return new JdbcAttendanceReportQuery(jdbc);
     }
   }
 }
