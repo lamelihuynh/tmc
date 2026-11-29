@@ -1,0 +1,46 @@
+%%{init: {"theme":"base","flowchart":{"curve":"basis","nodeSpacing":22,"rankSpacing":60},"themeVariables":{"fontFamily":"Segoe UI, Arial","fontSize":"14px","lineColor":"#5b6b7f"}}}%%
+flowchart LR
+  subgraph pub[" Bên phát (outbox trong DB riêng) "]
+    direction TB
+    att["attendance<br/><small>outbox_events · attendance_edge</small>"]
+    uqr["user-qr<br/><small>outbox_events · user_qr</small>"]
+    idn["identity<br/><small>outbox_events · identity</small>"]
+    gs["gate-station<br/><small>outbox_events · gate_store</small>"]
+  end
+
+  ex{{"topic exchange<br/><b>tmc.events</b><br/><small>khóa: nguồn.LoạiSựKiện</small>"}}
+
+  subgraph q[" Hàng đợi (mỗi bên nhận một hàng đợi + DLQ) "]
+    direction TB
+    q1[["tmc.reporting.attendance"]]
+    q2[["tmc.hr.attendance"]]
+    q3[["tmc.audit.events"]]
+  end
+
+  subgraph con[" Bên nhận — chống trùng bằng processed_messages "]
+    direction TB
+    rep["reporting"]
+    hr["hr-integration"]
+    aud["audit-admin"]
+  end
+
+  att -- "attendance.AttendanceConfirmed<br/>attendance.AttendanceCorrected<br/>attendance.AuditRecorded …" --> ex
+  uqr -- "user-qr.AuditRecorded" --> ex
+  idn -- "identity.AuditRecorded" --> ex
+  gs -- "gate-station.AuditRecorded" --> ex
+  ex -- "attendance.*" --> q1 --> rep
+  ex -- "attendance.AttendanceConfirmed<br/>attendance.AttendanceCorrected" --> q2 --> hr
+  ex -- "*.AuditRecorded" --> q3 --> aud
+  q1 -. "lỗi sau 3 lần" .-> d1[("…attendance.dlq")]
+  q2 -. "lỗi sau 3 lần" .-> d2[("…hr.attendance.dlq")]
+  q3 -. "lỗi sau 3 lần" .-> d3[("…audit.events.dlq")]
+
+  classDef teamD fill:#f3e8ff,stroke:#8a3ffc,color:#2b0c57,stroke-width:2px
+  classDef pubc fill:#eef4fb,stroke:#5b8bd1,color:#10264d
+  classDef queue fill:#fff7e6,stroke:#d08a00,color:#4a3000
+  classDef dlq fill:#fdecec,stroke:#d64545,color:#5a1010
+  class rep,hr,aud teamD
+  class att,uqr,idn,gs pubc
+  class q1,q2,q3 queue
+  class d1,d2,d3 dlq
+  style ex fill:#1c2430,color:#ffffff,stroke:#1c2430
