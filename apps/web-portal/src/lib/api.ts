@@ -43,25 +43,53 @@ export function setUnauthenticatedHandler(handler: () => void): void {
   onUnauthenticated = handler
 }
 
-export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const session = loadSession()
+/** Sends with the caller's identity and a correlation id; a 401 signs the user out. */
+async function send(
+  path: string,
+  init: RequestInit,
+  defaults: Record<string, string>,
+): Promise<Response> {
   const response = await fetch(path, {
     ...init,
     headers: {
-      'Content-Type': 'application/json',
+      ...defaults,
       'X-Correlation-Id': crypto.randomUUID(),
-      ...authHeaders(session, loadIdentity()),
+      ...authHeaders(loadSession(), loadIdentity()),
       ...init.headers,
     },
   })
-  const text = await response.text()
-  const body = text ? JSON.parse(text) : null
   if (response.status === 401) {
     saveSession(null)
     onUnauthenticated()
   }
+  return response
+}
+
+export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await send(path, init, { 'Content-Type': 'application/json' })
+  const text = await response.text()
+  const body = text ? JSON.parse(text) : null
   if (!response.ok) throw new ApiError(response.status, body)
   return body as T
+}
+
+/**
+ * For downloads (CSV export): the body as a Blob. The token travels in the Authorization header, as
+ * for {@link api}, never in the URL, so it does not end up in history, logs or a shared link.
+ */
+export async function apiBlob(path: string, init: RequestInit = {}): Promise<Blob> {
+  const response = await send(path, init, {})
+  if (!response.ok) {
+    const text = await response.text()
+    let body: unknown = text || null
+    try {
+      body = text ? JSON.parse(text) : null
+    } catch {
+      // not JSON: keep the text, describeError never shows it anyway
+    }
+    throw new ApiError(response.status, body)
+  }
+  return response.blob()
 }
 
 /** Maps the statuses the services return to a readable message, without server internals. */
