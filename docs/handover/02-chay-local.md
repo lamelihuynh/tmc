@@ -22,11 +22,7 @@ Mọi lệnh chạy từ thư mục gốc của repo. Lệnh Gradle ghi theo ki�
 
 Kết quả mong đợi: `BUILD SUCCESSFUL`, 209 test đơn vị, 10 bỏ qua có chủ đích (số ngày 16/11, macOS). Lần đầu mất vài phút vì tải thư viện.
 
-Trên **Windows**, test của `kiosk-simulator` có thể lỗi do khóa file SQLite (story D-14, chưa kiểm chứng trên Windows). Cho đến khi D-14 xong, nếu gặp lỗi đó thì dùng:
-
-```powershell
-.\gradlew.bat build -x :simulators:kiosk-simulator:test
-```
+Trên **Windows** dùng `.\gradlew.bat build`. Test của `kiosk-simulator` chạy xanh trên Windows từ 27/11 (D-14: journal SQLite được đóng sau mỗi test).
 
 ## 3. Dựng stack local (không cần Docker)
 
@@ -177,7 +173,10 @@ npm run dev:lan      # in ra địa chỉ dạng https://192.168.x.x:5174
 
 ### 5.6. Giới hạn cần biết
 
-- identity đã cấp JWT (`accessToken`), nhưng app vẫn gửi `subject` qua header `X-Subject`, giống `web-portal` và `device-simulator`. Ở profile `local` user-qr còn tin header này; ở profile mặc định thì không. Chuyển app và portal sang Bearer là story D-13.
+- Từ 27/11 (D-13) app và portal gửi `Authorization: Bearer <accessToken>` lấy từ lần đăng nhập. Token sống 15 phút và không có refresh token: hết hạn thì app và portal quay về trang đăng nhập. Portal chưa đăng nhập vẫn dùng thanh danh tính DEV (header `X-Subject`), chỉ được nhận ở profile `local`. `device-simulator` vẫn dùng header dev.
+- identity chưa có tài khoản bảo vệ: tài khoản không mang phạm vi cổng (claim `gates`), nên trang **Bảo vệ: cổng** của portal chỉ dùng được bằng thanh DEV trên profile `local`.
+- Tài khoản nhân sự trên portal (mật khẩu `dev-only-change-me`): `supervisor1` (quản đốc BD: hiện diện, cảnh báo, báo cáo), `hr1` (đồng bộ HR, bất thường), `admin1` (kiểm toán), `exec1` (dashboard lãnh đạo, chỉ số liệu tổng hợp).
+- `admin1` và `hr1` cần mã TOTP 6 số. Secret dev chỉ được nạp ở profile `local` và `inmem` (C-05); ở profile mặc định hai tài khoản này không đăng nhập được.
 - Ở profile `local`, `user-qr` lưu thiết bị trong bộ nhớ. Khởi động lại stack thì server quên thiết bị, cổng trả `DEVICE_UNKNOWN`; app sẽ hiện nút **Đăng ký lại thiết bị**.
 - Đồng hồ của điện thoại lệch quá 60 giây so với máy chủ thì bị `CLOCK_SKEW_EXCEEDED` hoặc `QR_EXPIRED`.
 
@@ -285,6 +284,18 @@ curl -s http://localhost:8087/.well-known/jwks.json
 
 Test tích hợp dùng Testcontainers (`TmcContainers`) nên tự dựng container riêng; chỉ cần Docker đang chạy, không cần `make up`. Toàn repo hiện có 27 test tích hợp.
 
+### 9.1. Chạy thử phần Team D trên hạ tầng thật
+
+Script dựng PostgreSQL central và RabbitMQ bằng Docker, chạy identity (profile `local`) cùng reporting, hr-integration, audit-admin ở profile mặc định, rồi tự kiểm 15 bước: JWT (D-13), read model bền qua khởi động lại (D-04), cảnh báo BD rồi LA (D-05), đồng bộ HR (D-06), chuỗi băm audit và login chỉ INSERT (D-08).
+
+```powershell
+pwsh scripts/demo/team-d-trial.ps1                        # cổng 5433 còn trống
+pwsh scripts/demo/team-d-trial.ps1 -CentralDbPort 55433   # 5433 đang bị dự án khác dùng
+pwsh scripts/demo/team-d-trial.ps1 -Stop                  # dừng các service mà script đã chạy
+```
+
+Script tự xóa các hàng đợi RabbitMQ cũ tạo ra khi chưa có DLQ, và tạo login `auditadmin_app` nếu volume có từ trước 27/11. Sau khi chạy xong, các service vẫn chạy để thử bằng tay, ví dụ đăng nhập portal bằng `supervisor1`. Kết quả ngày 27/11: 15/15 bước qua.
+
 ## 10. Xử lý sự cố
 
 | Triệu chứng | Nguyên nhân | Cách xử lý |
@@ -301,7 +312,6 @@ Test tích hợp dùng Testcontainers (`TmcContainers`) nên tự dựng contain
 | App báo không kết nối được dịch vụ đăng nhập | `identity` chưa chạy | Khởi động `identity` (cổng 8087) |
 | Kết quả quét là `LỖI HỆ THỐNG`, mã `DEPENDENCY_UNAVAILABLE` | `attendance` hoặc `user-qr` đang tắt | Xem `.local/*.log`, khởi động lại service đó |
 | `QR_EXPIRED` dù vừa tạo mã | Đồng hồ điện thoại lệch | Bật giờ tự động trên điện thoại |
-| Test `kiosk-simulator` đỏ trên Windows | Khóa file SQLite | Thêm `-x :simulators:kiosk-simulator:test`, theo dõi D-14 |
 | `spotlessCheck` đỏ | Mã chưa định dạng | `./gradlew spotlessApply` |
 | `ArchitectureTest` đỏ | Vi phạm chiều phụ thuộc (ví dụ `domain` import Spring) | Chuyển mã về đúng gói; xem [00-he-thong.md](00-he-thong.md) mục 7 |
 | Test tích hợp báo không tìm thấy Docker | Docker Desktop chưa chạy | Mở Docker Desktop rồi chạy lại |

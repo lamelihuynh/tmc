@@ -1,0 +1,25 @@
+%%{init: {"theme":"base","sequence":{"mirrorActors":false,"actorMargin":40,"messageFontSize":13,"noteFontSize":12},"themeVariables":{"fontFamily":"Segoe UI, Arial","actorBkg":"#f3e8ff","actorBorder":"#8a3ffc","actorTextColor":"#2b0c57","noteBkgColor":"#fff7e6","noteBorderColor":"#d08a00","activationBkgColor":"#efe5ff","activationBorderColor":"#8a3ffc","signalColor":"#4a5563","labelBoxBkgColor":"#ffffff","labelBoxBorderColor":"#8c99a8"}}}%%
+sequenceDiagram
+  autonumber
+  participant SRC as identity · user-qr ·<br/>attendance · gate-station
+  participant MQ as RabbitMQ
+  participant R as RecordAuditUseCase
+  participant ST as JdbcAuditStore<br/>(login auditadmin_app)
+  participant DB as audit_entries
+  actor AD as System Admin<br/>(web-portal)
+
+  SRC->>MQ: *.AuditRecorded (qua outbox)
+  MQ->>R: tmc.audit.events
+  R->>+ST: append(entry)
+  ST->>DB: pg_advisory_xact_lock (một người ghi tại một thời điểm)
+  ST->>DB: SELECT hash cuối cùng
+  ST->>ST: hash = SHA-256(prev_hash ‖ entry chuẩn hóa)
+  ST->>DB: INSERT (prev_hash, hash) ON CONFLICT (entry_id) DO NOTHING
+  deactivate ST
+  Note over ST,DB: UPDATE / DELETE / TRUNCATE: login không có quyền,<br/>trigger chặn cả chủ sở hữu bảng
+
+  AD->>+R: GET /admin/v1/audit/verification (Bearer JWT)
+  R->>DB: đọc toàn bộ theo seq
+  R->>R: tính lại từng hash, so với prev_hash và hash đã lưu
+  R->>DB: ghi AUDIT_CHAIN_VERIFIED
+  R-->>-AD: valid = true · checked = N · brokenAt = null

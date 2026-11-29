@@ -1,0 +1,59 @@
+%%{init: {"theme":"base","flowchart":{"curve":"basis","nodeSpacing":22,"rankSpacing":40},"themeVariables":{"fontFamily":"Segoe UI, Arial","fontSize":"13px","lineColor":"#5b6b7f"}}}%%
+flowchart LR
+  portal["«component»<br/><b>web-portal</b><br/><small>React · Bearer JWT</small>"]
+  mq[["RabbitMQ<br/>tmc.events"]]
+
+  subgraph rep[" «service» reporting "]
+    direction TB
+    r_in["REST: /supervision/v1/*<br/>/reports/v1/*"]
+    r_l["AttendanceEventListener"]
+    r_uc["ProjectAttendanceEventUseCase<br/>ReportingQueryService"]
+    r_dom(["Domain: ScanRecord · Presence<br/>ImpossibleTravelRule"])
+    r_out["Jdbc*: attendance_projection<br/>fraud_alerts"]
+    r_in --> r_uc
+    r_l --> r_uc --> r_dom
+    r_uc --> r_out
+  end
+
+  subgraph hr[" «service» hr-integration "]
+    direction TB
+    h_in["REST: /admin/v1/hr-sync/*"]
+    h_l["HrAttendanceListener<br/>HrReconcileJob · DeadlineJob"]
+    h_uc["SyncAttendanceEventUseCase<br/>PayrollDeadlineCheck"]
+    h_dom(["Domain: SyncRecord · PayrollDeadline"])
+    h_out["JdbcSyncLogRepository<br/>HttpHrPayrollAdapter"]
+    h_in --> h_uc
+    h_l --> h_uc --> h_dom
+    h_uc --> h_out
+  end
+
+  subgraph aud[" «service» audit-admin "]
+    direction TB
+    a_in["REST: /admin/v1/audit/*"]
+    a_l["AuditEventListener"]
+    a_uc["RecordAuditUseCase<br/>AuditQueryService"]
+    a_dom(["Domain: AuditEntry · AuditHashChain"])
+    a_out["JdbcAuditStore<br/>(chỉ INSERT, SELECT)"]
+    a_in --> a_uc
+    a_l --> a_uc --> a_dom
+    a_uc --> a_out
+  end
+
+  hrp["HR/Payroll"]
+  portal --> r_in
+  portal --> h_in
+  portal --> a_in
+  mq --> r_l
+  mq --> h_l
+  mq --> a_l
+  h_out --> hrp
+
+  classDef inb fill:#e8f1ff,stroke:#2f6fd6,color:#10264d
+  classDef app fill:#f3e8ff,stroke:#8a3ffc,color:#2b0c57
+  classDef dom fill:#fff7e6,stroke:#d08a00,color:#4a3000
+  classDef outb fill:#e6f7ec,stroke:#2e9a57,color:#0f3a20
+  class r_in,r_l,h_in,h_l,a_in,a_l inb
+  class r_uc,h_uc,a_uc app
+  class r_dom,h_dom,a_dom dom
+  class r_out,h_out,a_out outb
+  style mq fill:#1c2430,color:#fff

@@ -17,7 +17,8 @@ header h1 {
 }
 nav {
   display: flex;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 8px 16px;
   margin-bottom: 8px;
 }
 nav a {
@@ -88,4 +89,21 @@ td {
     min-width: 0;
     width: 100%;
   }
+}
+.session-bar {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  font-size: 0.9rem;
+}
+.login {
+  display: flex;
+  flex-direction: column;
+  max-width: 320px;
+}
+.status-box {
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  padding: 8px 12px;
+  background: #fff;
 }

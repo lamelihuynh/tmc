@@ -1,0 +1,29 @@
+%%{init: {"theme":"base","sequence":{"mirrorActors":false,"actorMargin":42,"messageFontSize":13,"noteFontSize":12},"themeVariables":{"fontFamily":"Segoe UI, Arial","actorBkg":"#f3e8ff","actorBorder":"#8a3ffc","actorTextColor":"#2b0c57","noteBkgColor":"#fff7e6","noteBorderColor":"#d08a00","activationBkgColor":"#efe5ff","activationBorderColor":"#8a3ffc","signalColor":"#4a5563","signalTextColor":"#1c2430","labelBoxBkgColor":"#ffffff","labelBoxBorderColor":"#8c99a8"}}}%%
+sequenceDiagram
+  autonumber
+  participant MQ as RabbitMQ<br/>tmc.reporting.attendance
+  participant L as AttendanceEventListener
+  participant C as IdempotentConsumer
+  participant P as ProjectAttendanceEventUseCase
+  participant DB as PostgreSQL reporting
+
+  MQ->>L: AttendanceConfirmed (BD 06:45, attempt A1)
+  L->>+C: accept(envelope)
+  Note over C,DB: một transaction PostgreSQL
+  C->>DB: INSERT processed_messages (consumer, message_id)<br/>ON CONFLICT DO NOTHING
+  alt message đã xử lý (gửi lại)
+    DB-->>C: 0 dòng
+    C-->>L: bỏ qua, không làm gì
+  else message mới
+    DB-->>C: 1 dòng
+    C->>+P: handle(event)
+    P->>DB: upsert attendance_projection(A1)<br/>WHERE version mới > version cũ
+    P->>DB: lấy lượt mới nhất ở nhà máy khác
+    DB-->>P: LA ENTRY 06:55 (cách 10 phút)
+    P->>P: ImpossibleTravelRule: 10 phút < 60 phút
+    P->>DB: INSERT fraud_alerts (A1, IMPOSSIBLE_TRAVEL)<br/>ON CONFLICT DO NOTHING
+    deactivate P
+    C-->>-L: COMMIT
+  end
+  L-->>MQ: ack
+  Note over L,MQ: lỗi bất kỳ → ROLLBACK cả marker lẫn dữ liệu,<br/>thử lại 3 lần rồi vào DLQ
