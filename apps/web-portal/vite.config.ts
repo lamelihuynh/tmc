@@ -14,6 +14,11 @@ export default defineConfig({
       '/security/v1': 'http://localhost:8081',
       '/kiosk/v1': 'http://localhost:8081',
       '/supervision/v1': 'http://localhost:8084',
+      '/reports/v1': 'http://localhost:8084',
+      // attendance HR APIs (Team B); /hr/v1/employees belongs to user-qr, so no broad /hr/v1 prefix
+      '/hr/v1/anomalies': 'http://localhost:8082',
+      '/hr/v1/attendance': 'http://localhost:8082',
+      '/hr/v1/attempts': 'http://localhost:8082',
       '/admin/v1/hr-sync': 'http://localhost:8085',
       '/admin/v1/audit': 'http://localhost:8086',
     },

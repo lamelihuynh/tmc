@@ -17,7 +17,8 @@ header h1 {
 }
 nav {
   display: flex;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 8px 16px;
   margin-bottom: 8px;
 }
 nav a {
@@ -99,4 +100,10 @@ td {
   display: flex;
   flex-direction: column;
   max-width: 320px;
+}
+.status-box {
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  padding: 8px 12px;
+  background: #fff;
 }
