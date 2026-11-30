@@ -1,0 +1,30 @@
+%%{init: {"theme":"base","flowchart":{"curve":"basis","nodeSpacing":26,"rankSpacing":34},"themeVariables":{"fontFamily":"Segoe UI, Arial","fontSize":"14px","lineColor":"#5b6b7f"}}}%%
+flowchart TB
+  start((" ")) --> scan["Nhân viên đưa QR vào kiosk"]
+  scan --> journal["Ghi journal SQLite: RECEIVED<br/><small>TRƯỚC khi gọi mạng (ADR-11)</small>"]
+  journal --> online{"Gọi được<br/>gate-station?"}
+  online -- "có" --> edge["Gửi lượt quét<br/>Idempotency-Key = attempt_id"]
+  edge --> res["Ghi kết quả vào journal<br/>(OPENED / DENIED / PENDING)"]
+  online -- "không" --> v1{"Chữ ký hợp lệ,<br/>còn hạn, thiết bị<br/>chưa thu hồi?"}
+  v1 -- "không" --> deny["OFFLINE_DENIED"]
+  v1 -- "có" --> v2{"jti đã thấy ở<br/>kiosk này? (R2)"}
+  v2 -- "có" --> deny
+  v2 -- "không" --> v3{"Nhân viên ACTIVE và<br/>được vào nhà máy<br/>của cổng? (D-15)"}
+  v3 -- "không" --> deny
+  v3 -- "có" --> open["Ghi OFFLINE_OPENED<br/>rồi mới mở cổng qua Local Gate Link"]
+  open --> wait(["Có mạng lại"])
+  deny --> wait
+  wait --> flush["Gửi bù theo thứ tự journal_seq<br/>(offline-batch), không gửi trùng"]
+  flush --> stop((" "))
+  res --> stop
+
+  classDef act fill:#f3e8ff,stroke:#8a3ffc,color:#2b0c57
+  classDef dec fill:#fff7e6,stroke:#d08a00,color:#4a3000
+  classDef bad fill:#fdecec,stroke:#d64545,color:#5a1010
+  classDef good fill:#e6f7ec,stroke:#2e9a57,color:#0f3a20
+  class scan,journal,edge,res,flush act
+  class online,v1,v2,v3 dec
+  class deny bad
+  class open good
+  style start fill:#1c2430,stroke:#1c2430
+  style stop fill:#1c2430,stroke:#1c2430,stroke-width:4px

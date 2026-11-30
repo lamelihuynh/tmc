@@ -36,6 +36,34 @@ make local-down
 
 `make help` liệt kê mọi lệnh. Kịch bản demo giải thích từng bước: [docs/runbook/demo-scenarios.md](docs/runbook/demo-scenarios.md).
 
+## Video demo toàn bộ ứng dụng (7 phút)
+
+[![Video demo: bấm để mở](docs/demo/poster.png)](docs/demo/tmc-demo.webm)
+
+**[▶ Mở video `docs/demo/tmc-demo.webm`](docs/demo/tmc-demo.webm)** (WebM, 1440×810, 7,7 MB; mở bằng trình duyệt hoặc VLC).
+
+Playwright điều khiển ứng dụng thật chạy với server thật, không có màn hình dựng sẵn. Bảng bên phải mỗi cảnh giải thích bước đang làm và in **đúng kết quả server trả về** cho bước đó, ví dụ `ALLOWED · ENTRY` hay `DENIED · QR_ALREADY_USED`. Mỗi cảnh ghi kèm mã yêu cầu FR/NFR/ADR liên quan.
+
+| Mốc | Cảnh | Điều cần thấy | Ý nghĩa |
+| --- | --- | --- | --- |
+| 0:00 | Mở đầu, kiến trúc | Vùng biên (nhà máy) và vùng trung tâm | Quét QR chạy đồng bộ tại biên, trả lời dưới 2 giây và vẫn chạy khi mất mạng; báo cáo, HR và kiểm toán nhận sự kiện qua RabbitMQ |
+| 0:18 | App nhân viên (C) | Đăng nhập `nv001`, tạo khóa thiết bị, hiện mã QR | Khóa riêng không rời điện thoại. Mã QR sống 30 giây, dùng một lần, không chứa dữ liệu cá nhân |
+| 0:59 | Quét tại cổng (A) | Lượt đầu `ALLOWED`. Dùng lại ảnh chụp: `QR_ALREADY_USED`. QR chứa họ tên: `MALFORMED_TOKEN` | Giải quyết vấn đề QR tĩnh bị lộ (ADR-12); cổng không mở với mã giả hay mã dùng lại |
+| 2:04 | Kiosk tại cổng (A) | Dán token từ điện thoại, cổng mở | Kiosk thật đọc bằng camera, server xử lý giống hệt. Khi mất mạng, kiosk tự xác thực và gửi lại journal sau (ADR-11) |
+| 2:32 | Quản đốc (D) | Lượt `nv001` vừa quét đã có trong bảng hiện diện; cảnh báo "di chuyển bất khả thi" BD → LA trong 10 phút; báo cáo ngày và xuất CSV; mở trang kiểm toán bị 403 | Sự kiện đi hết đường cổng → Outbox → RabbitMQ → reporting chỉ trong vài giây. Phân quyền theo vai trò và theo nhà máy |
+| 4:05 | HR (D) | Đăng nhập kèm mã TOTP; banner hạn 12:00 ngày 1; danh sách đã đồng bộ; trang bất thường offline | Gửi sang HR có Idempotency-Key, và luôn hỏi HR trước khi gửi lại, nên không trả công hai lần |
+| 4:57 | Admin (D) | Tra cứu nhật ký kiểm toán, kiểm tra chuỗi băm: "Nguyên vẹn" | Nhật ký chỉ thêm, không sửa hay xóa được; sửa một dòng sẽ làm đứt chuỗi SHA-256 (ADR-16) |
+| 5:43 | Lãnh đạo (D) | Dashboard chỉ có số tổng hợp; token bị sửa thì server trả 401, portal về trang đăng nhập | Lãnh đạo không xem được dữ liệu từng người. 401 nghĩa là chưa xác thực, 403 là không đủ quyền |
+| 6:25 | Tổng kết | Bảng kết quả kiểm thử, các mục chưa đạt | 421 unit, 78 integration, 78 + 10 Vitest, 3/3 demo dòng lệnh, 15/15 bước thử của Team D |
+
+Trước khi quay, script tạo sẵn dữ liệu nền, phần này không có trong video: vài lượt quét của `nv002` đến `nv004`, và một cặp sự kiện BD → LA cho luật gian lận. Không có cảnh của bảo vệ vì identity chưa có tài khoản `SECURITY_GUARD`; thanh "DEV" màu vàng trên trang đăng nhập chỉ hiện ở profile local.
+
+Quay lại video (khoảng 9 phút, cần stack chạy như `scripts/demo/team-d-trial.ps1`, app nhân viên ở 5174 và portal ở 5173):
+
+```bash
+cd scripts/docs && npm install && node record-demo.mjs   # ghi docs/demo/tmc-demo.webm, poster.png, chapters.json
+```
+
 ## Sản phẩm khi chạy
 
 Ảnh và GIF dưới đây được chụp tự động từ ứng dụng thật chạy với server thật (stack local), không phải bản vẽ. Tạo lại bằng `scripts/docs/capture-screenshots.mjs`.
@@ -72,14 +100,14 @@ Ba ảnh dưới đây chụp khi cả 8 service chạy trên PostgreSQL, Redis 
 | **Quản đốc** (`PRODUCTION_SUPERVISOR`): ai đang ở trong nhà máy, chỉ trong phạm vi nhà máy của mình | <img src="docs/screenshots/10-quan-doc-hien-dien.png" width="560" alt="Quản đốc xem hiện diện"> |
 | **Quản trị hệ thống** (`SYSTEM_ADMIN`): theo dõi công đã đồng bộ sang HR/Payroll | <img src="docs/screenshots/11-hr-dong-bo.png" width="560" alt="Theo dõi đồng bộ HR"> |
 
-Chưa có màn hình cho: Ban giám đốc (`EXECUTIVE`, dashboard thuộc D-04 đã thu nhỏ), HR hiệu chỉnh công (B-06 chưa làm), và trang tra cứu nhật ký kiểm toán (API `GET /admin/v1/audit` đã có, chưa có trang). Thanh "DEV" màu vàng là cách chọn danh tính tạm thời khi phát triển, sẽ thay bằng đăng nhập thật.
+Portal đã có thêm các trang báo cáo chấm công, bất thường offline cho HR, nhật ký kiểm toán và dashboard lãnh đạo, đăng nhập bằng JWT thật; xem video ở trên hoặc [báo cáo Team D](docs/report/team-d/BAO-CAO.md). Thanh "DEV" màu vàng chỉ hiện ở profile local.
 
 Lịch làm việc của 4 team: [mở lịch tương tác](https://htmlpreview.github.io/?https://github.com/lamelihuynh/tmc/blob/main/docs/handover/lich-ban-giao.html), hoặc xem [biểu đồ Gantt](docs/handover/03-gantt.md).
 
 ### Chạy trong 4 bước
 
 ```bash
-# 1. Build (lần đầu vài phút). Trên Windows thêm: -x :simulators:kiosk-simulator:test
+# 1. Build (lần đầu vài phút)
 ./gradlew build
 
 # 2. Dựng 5 service local, không cần Docker
@@ -123,7 +151,7 @@ Hướng dẫn đầy đủ, kể cả dùng điện thoại thật và xử lý
 | `services/gate-station` | Điều phối luồng quét, chính sách ra vào, anti-passback, ACL tới Turnstile, mở thủ công | A |
 | `services/attendance` | Nguồn dữ liệu chấm công, máy trạng thái lượt quét, Outbox, nhập offline, phục hồi, đối soát | B |
 | `services/user-qr` | Xác thực QR theo khóa thiết bị, đăng ký và thu hồi thiết bị, gói đồng bộ | C |
-| `services/identity` | Tài khoản nhân sự, khóa tài khoản, MFA (chưa cấp JWT) | C |
+| `services/identity` | Tài khoản nhân sự, khóa tài khoản, MFA, cấp JWT ES256 và JWKS | C |
 | `services/reporting`, `hr-integration`, `audit-admin` | Consumer phía trung tâm | D |
 | `simulators/turnstile-simulator` | Turnstile giả có chèn lỗi | A |
 | `simulators/device-simulator` | Điện thoại giả: sinh khóa, đăng ký, ký token QR | C |

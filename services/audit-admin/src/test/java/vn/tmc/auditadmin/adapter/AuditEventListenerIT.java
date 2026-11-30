@@ -43,6 +43,8 @@ class AuditEventListenerIT {
     r.add("spring.datasource.url", POSTGRES::getJdbcUrl);
     r.add("spring.datasource.username", POSTGRES::getUsername);
     r.add("spring.datasource.password", POSTGRES::getPassword);
+    r.add("spring.flyway.user", POSTGRES::getUsername);
+    r.add("spring.flyway.password", POSTGRES::getPassword);
     r.add("spring.rabbitmq.host", RABBIT::getHost);
     r.add("spring.rabbitmq.port", RABBIT::getAmqpPort);
     r.add("spring.rabbitmq.username", RABBIT::getAdminUsername);
@@ -95,6 +97,6 @@ class AuditEventListenerIT {
 
     await().atMost(Duration.ofSeconds(30)).until(() -> store.count() == before + 3);
     await().atMost(Duration.ofSeconds(10)).until(() -> processed(fromUserQr.messageId()) == 1);
-    assertThat(store.search(null, null, "LOGIN_LOCKED", null, 10)).hasSize(1);
+    assertThat(store.search(null, null, "LOGIN_LOCKED", null, null, 10)).hasSize(1);
   }
 }

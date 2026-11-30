@@ -1,0 +1,44 @@
+%%{init: {"theme":"base","sequence":{"mirrorActors":false,"actorMargin":40,"messageFontSize":13,"noteFontSize":12},"themeVariables":{"fontFamily":"Segoe UI, Arial","actorBkg":"#f3e8ff","actorBorder":"#8a3ffc","actorTextColor":"#2b0c57","noteBkgColor":"#fff7e6","noteBorderColor":"#d08a00","activationBkgColor":"#efe5ff","activationBorderColor":"#8a3ffc","signalColor":"#4a5563","labelBoxBkgColor":"#ffffff","labelBoxBorderColor":"#8c99a8"}}}%%
+sequenceDiagram
+  autonumber
+  participant MQ as RabbitMQ<br/>tmc.hr.attendance
+  participant S as SyncAttendanceEventUseCase
+  participant LOG as sync_log (PostgreSQL)
+  participant HR as HR/Payroll
+  participant J as HrReconcileJob<br/>(mỗi phút)
+
+  MQ->>+S: AttendanceConfirmed (attempt A1)
+  S->>LOG: lưu IN_PROGRESS (batch = A1)
+  S->>HR: POST /attendance-batches<br/>Idempotency-Key = A1
+  alt 2xx
+    HR-->>S: đã nhận
+    S->>LOG: SYNCED
+  else 422 dữ liệu sai
+    HR-->>S: từ chối
+    S->>LOG: FAILED (không gửi lại tự động)
+  else 401 / 403 / 4xx khác
+    HR-->>S: chưa nhận (lỗi cấu hình)
+    S->>LOG: RETRY_PENDING, giãn cách 1, 2, 4… phút
+  else timeout / 5xx / 207
+    HR--xS: không rõ
+    S->>LOG: UNKNOWN, giãn cách
+  end
+  deactivate S
+
+  J->>+S: retryDue()
+  S->>LOG: dòng UNKNOWN / RETRY_PENDING đến hạn
+  alt UNKNOWN: có thể HR đã nhận
+    S->>HR: GET /attendance-batches/A1/status
+    alt ACCEPTED
+      S->>LOG: SYNCED — không gửi lại
+    else NOT_FOUND
+      S->>HR: gửi lại, cùng Idempotency-Key A1
+      S->>LOG: SYNCED
+    else chưa rõ
+      S->>LOG: UNKNOWN, đợi lần sau (giãn cách dài hơn)
+    end
+  else RETRY_PENDING: chắc chắn HR chưa nhận
+    S->>HR: gửi lại, cùng Idempotency-Key A1
+  end
+  deactivate S
+  Note over S,HR: 08:00 và 12:00 ngày 1: còn dòng chưa SYNCED của kỳ trước<br/>→ cảnh báo WARNING / OVERDUE (NFR-08)

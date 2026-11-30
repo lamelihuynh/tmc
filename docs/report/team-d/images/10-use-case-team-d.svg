@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 880" font-family="Segoe UI, Arial, sans-serif" role="img" aria-label="Sơ đồ use case các chức năng Team D">
+<defs><marker id="o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto"><path d="M0,0 L10,5 L0,10" fill="none" stroke="#4a5563" stroke-width="1.5"/></marker></defs>
+<rect width="1400" height="880" fill="#fff"/>
+<rect x="445" y="80" width="510" height="767" rx="10" fill="#fbf8ff" stroke="#8a3ffc" stroke-width="2"/>
+<text x="700" y="108" text-anchor="middle" font-size="16" font-weight="700" fill="#4b2596">Hệ thống TMC — chức năng Team D</text>
+<g stroke="#8c99a8" stroke-width="1.3"><line x1="172" y1="250" x2="485" y2="150"/><line x1="172" y1="250" x2="485" y2="214"/><line x1="172" y1="250" x2="485" y2="278"/><line x1="172" y1="250" x2="485" y2="342"/><line x1="172" y1="460" x2="485" y2="150"/><line x1="172" y1="460" x2="485" y2="214"/><line x1="172" y1="460" x2="485" y2="278"/><line x1="172" y1="460" x2="485" y2="342"/><line x1="172" y1="460" x2="485" y2="406"/><line x1="172" y1="460" x2="485" y2="470"/><line x1="172" y1="460" x2="485" y2="534"/><line x1="172" y1="460" x2="485" y2="598"/><line x1="172" y1="710" x2="485" y2="150"/><line x1="172" y1="710" x2="485" y2="726"/><line x1="1228" y1="370" x2="915" y2="150"/><line x1="1228" y1="370" x2="915" y2="406"/><line x1="1228" y1="580" x2="915" y2="150"/><line x1="1228" y1="580" x2="915" y2="534"/><line x1="1228" y1="580" x2="915" y2="598"/><line x1="1228" y1="580" x2="915" y2="662"/><line x1="1170" y1="790" x2="915" y2="790"/></g><ellipse cx="700" cy="150" rx="215" ry="27" fill="#f3e8ff" stroke="#8a3ffc" stroke-width="1.6"/>
+<text x="700" y="155" text-anchor="middle" font-size="14.5" fill="#1c2430">Đăng nhập (mã TOTP cho HR, Admin)</text><ellipse cx="700" cy="214" rx="215" ry="27" fill="#f3e8ff" stroke="#8a3ffc" stroke-width="1.6"/>
+<text x="700" y="219" text-anchor="middle" font-size="14.5" fill="#1c2430">Xem hiện diện theo nhà máy</text><ellipse cx="700" cy="278" rx="215" ry="27" fill="#f3e8ff" stroke="#8a3ffc" stroke-width="1.6"/>
+<text x="700" y="283" text-anchor="middle" font-size="14.5" fill="#1c2430">Xem cảnh báo gian lận (BD ↔ LA)</text><ellipse cx="700" cy="342" rx="215" ry="27" fill="#f3e8ff" stroke="#8a3ffc" stroke-width="1.6"/>
+<text x="700" y="347" text-anchor="middle" font-size="14.5" fill="#1c2430">Xem báo cáo chấm công, xuất CSV</text><ellipse cx="700" cy="406" rx="215" ry="27" fill="#f3e8ff" stroke="#8a3ffc" stroke-width="1.6"/>
+<text x="700" y="411" text-anchor="middle" font-size="14.5" fill="#1c2430">Xem dashboard tổng quan</text><ellipse cx="700" cy="470" rx="215" ry="27" fill="#f3e8ff" stroke="#8a3ffc" stroke-width="1.6"/>
+<text x="700" y="475" text-anchor="middle" font-size="14.5" fill="#1c2430">Xử lý bất thường, hiệu chỉnh công</text><ellipse cx="700" cy="534" rx="215" ry="27" fill="#f3e8ff" stroke="#8a3ffc" stroke-width="1.6"/>
+<text x="700" y="539" text-anchor="middle" font-size="14.5" fill="#1c2430">Theo dõi đồng bộ HR, đếm ngược hạn ngày 1</text><ellipse cx="700" cy="598" rx="215" ry="27" fill="#f3e8ff" stroke="#8a3ffc" stroke-width="1.6"/>
+<text x="700" y="603" text-anchor="middle" font-size="14.5" fill="#1c2430">Gửi lại bản ghi chưa đồng bộ</text><ellipse cx="700" cy="662" rx="215" ry="27" fill="#f3e8ff" stroke="#8a3ffc" stroke-width="1.6"/>
+<text x="700" y="667" text-anchor="middle" font-size="14.5" fill="#1c2430">Tra cứu audit, kiểm tra chuỗi băm, xuất CSV</text><ellipse cx="700" cy="726" rx="215" ry="27" fill="#e3f0ff" stroke="#2f6fd6" stroke-width="1.6"/>
+<text x="700" y="731" text-anchor="middle" font-size="14.5" fill="#1c2430">Mở cổng thủ công khi QR lỗi</text><ellipse cx="700" cy="790" rx="215" ry="27" fill="#f3e8ff" stroke="#8a3ffc" stroke-width="1.6"/>
+<text x="700" y="795" text-anchor="middle" font-size="14.5" fill="#1c2430">Đồng bộ chấm công sang HR (tự động)</text><path d="M580 573 L580 563" stroke="#4a5563" stroke-width="1.5" stroke-dasharray="6 4" fill="none" marker-end="url(#o)"/>
+<text x="588" y="570" font-size="12" fill="#4a5563">«extend»</text>
+<g stroke="#1c2430" stroke-width="2" fill="none">
+  <circle cx="150" cy="226" r="11" fill="#fff"/>
+  <line x1="150" y1="237" x2="150" y2="268"/>
+  <line x1="132" y1="248" x2="168" y2="248"/>
+  <line x1="150" y1="268" x2="135" y2="292"/>
+  <line x1="150" y1="268" x2="165" y2="292"/>
+</g>
+<text x="150" y="314" text-anchor="middle" font-size="15" font-weight="600" fill="#1c2430">Quản đốc</text>
+<g stroke="#1c2430" stroke-width="2" fill="none">
+  <circle cx="150" cy="436" r="11" fill="#fff"/>
+  <line x1="150" y1="447" x2="150" y2="478"/>
+  <line x1="132" y1="458" x2="168" y2="458"/>
+  <line x1="150" y1="478" x2="135" y2="502"/>
+  <line x1="150" y1="478" x2="165" y2="502"/>
+</g>
+<text x="150" y="524" text-anchor="middle" font-size="15" font-weight="600" fill="#1c2430">HR Staff</text>
+<g stroke="#1c2430" stroke-width="2" fill="none">
+  <circle cx="150" cy="686" r="11" fill="#fff"/>
+  <line x1="150" y1="697" x2="150" y2="728"/>
+  <line x1="132" y1="708" x2="168" y2="708"/>
+  <line x1="150" y1="728" x2="135" y2="752"/>
+  <line x1="150" y1="728" x2="165" y2="752"/>
+</g>
+<text x="150" y="774" text-anchor="middle" font-size="15" font-weight="600" fill="#1c2430">Bảo vệ</text>
+<g stroke="#1c2430" stroke-width="2" fill="none">
+  <circle cx="1250" cy="346" r="11" fill="#fff"/>
+  <line x1="1250" y1="357" x2="1250" y2="388"/>
+  <line x1="1232" y1="368" x2="1268" y2="368"/>
+  <line x1="1250" y1="388" x2="1235" y2="412"/>
+  <line x1="1250" y1="388" x2="1265" y2="412"/>
+</g>
+<text x="1250" y="434" text-anchor="middle" font-size="15" font-weight="600" fill="#1c2430">Lãnh đạo</text>
+<g stroke="#1c2430" stroke-width="2" fill="none">
+  <circle cx="1250" cy="556" r="11" fill="#fff"/>
+  <line x1="1250" y1="567" x2="1250" y2="598"/>
+  <line x1="1232" y1="578" x2="1268" y2="578"/>
+  <line x1="1250" y1="598" x2="1235" y2="622"/>
+  <line x1="1250" y1="598" x2="1265" y2="622"/>
+</g>
+<text x="1250" y="644" text-anchor="middle" font-size="15" font-weight="600" fill="#1c2430">System Admin</text><rect x="1170" y="756" width="190" height="68" rx="6" fill="#fff" stroke="#1c2430" stroke-width="1.6"/>
+<text x="1265" y="782" text-anchor="middle" font-size="12" fill="#4a5563">«hệ thống ngoài»</text>
+<text x="1265" y="804" text-anchor="middle" font-size="15" font-weight="600" fill="#1c2430">HR/Payroll</text>
+<text x="40" y="860" font-size="12" fill="#4a5563">Tím: chức năng Team D (portal, reporting, hr-integration, audit-admin). Xanh: màn hình do Team D làm, nghiệp vụ mở cổng thuộc Team A.</text>
+</svg>

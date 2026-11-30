@@ -1,0 +1,30 @@
+%%{init: {"theme":"base","sequence":{"mirrorActors":false,"actorMargin":46,"messageFontSize":13,"noteFontSize":12},"themeVariables":{"fontFamily":"Segoe UI, Arial","actorBkg":"#f3e8ff","actorBorder":"#8a3ffc","actorTextColor":"#2b0c57","noteBkgColor":"#fff7e6","noteBorderColor":"#d08a00","signalColor":"#4a5563","labelBoxBkgColor":"#ffffff","labelBoxBorderColor":"#8c99a8"}}}%%
+sequenceDiagram
+  autonumber
+  actor U as HR / Quản đốc
+  participant W as web-portal
+  participant I as identity
+  participant S as reporting · hr · audit
+
+  U->>W: tên đăng nhập + mật khẩu
+  W->>I: POST /auth/v1/login
+  alt HR hoặc Admin, chưa có mã
+    I-->>W: 401 MFA_REQUIRED
+    W-->>U: hiện ô mã TOTP 6 số
+    U->>W: mã TOTP
+    W->>I: POST /auth/v1/login (kèm mfaCode)
+  end
+  I-->>W: accessToken (JWT ES256, 15 phút)
+  W->>W: lưu phiên trong sessionStorage
+  W->>S: GET … Authorization: Bearer JWT
+  S->>I: GET /.well-known/jwks.json (lưu đệm 5 phút)
+  S->>S: kiểm chữ ký, hạn, vai trò, phạm vi nhà máy
+  alt hợp lệ
+    S-->>W: 200 dữ liệu
+  else đúng token nhưng sai quyền / ngoài nhà máy
+    S-->>W: 403 FORBIDDEN (ghi log, audit)
+  else thiếu, hết hạn hoặc sai chữ ký
+    S-->>W: 401 UNAUTHENTICATED
+    W->>W: xóa phiên
+    W-->>U: chuyển về trang đăng nhập
+  end
