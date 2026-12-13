@@ -1,0 +1,29 @@
+%%{init: {"theme":"base","sequence":{"mirrorActors":false,"actorMargin":20,"width":110,"height":46,"boxMargin":6,"boxTextMargin":4,"noteMargin":6,"messageMargin":22,"messageFontSize":16,"actorFontSize":16,"noteFontSize":15},"themeVariables":{"fontFamily":"Segoe UI, Arial","actorBkg":"#f3e8ff","actorBorder":"#8a3ffc","actorTextColor":"#2b0c57","actorLineColor":"#8c99a8","noteBkgColor":"#fff7e6","noteBorderColor":"#d08a00","activationBkgColor":"#cfe3ff","activationBorderColor":"#2563eb","signalColor":"#1c2430","signalTextColor":"#1c2430","labelBoxBkgColor":"#ffffff","labelBoxBorderColor":"#8c99a8"}}}%%
+sequenceDiagram
+  participant J as :ReconcileJob
+  participant S as :SyncAttendanceEventUseCase
+  participant LOG as :JdbcSyncLogRepository
+  participant HR as HR/Payroll
+
+  Note over J: chạy mỗi phút
+  activate J
+  J->>+S: retryDue(100)
+  S->>+LOG: dueForRetry(now)
+  LOG--)-S: UNKNOWN, RETRY_PENDING,<br/>IN_PROGRESS treo quá 2 phút
+  loop với mỗi dòng đến hạn
+    alt UNKNOWN hoặc IN_PROGRESS treo
+      S->>+HR: GET /api/v1/attendance-batches<br/>/A1/status
+      HR--)-S: ACCEPTED: SYNCED<br/>REJECTED: FAILED<br/>không xác định: UNKNOWN<br/>NOT_FOUND: gửi lại
+      opt NOT_FOUND
+        S->>+HR: POST lại<br/>Idempotency-Key = A1
+        HR--)-S: kết quả
+      end
+    else RETRY_PENDING (HR chắc chắn chưa nhận)
+      S->>+HR: POST lại<br/>Idempotency-Key = A1
+      HR--)-S: kết quả
+    end
+    S->>+LOG: save(A1, trạng thái mới)
+    deactivate LOG
+  end
+  S--)-J: số dòng đã xử lý
+  deactivate J
