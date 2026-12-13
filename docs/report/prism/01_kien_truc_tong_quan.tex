@@ -1,0 +1,88 @@
+\section{Kiến trúc tổng quan}
+
+Hệ thống phục vụ khoảng 1.400 nhân viên tại hai nhà máy Bình Dương (BD) và Long An (LA). Lượt quét QR được xử lý đồng bộ ngay tại nhà máy với thời gian phản hồi dưới 2 giây, còn báo cáo, kiểm toán và đồng bộ sang HR/Payroll được xử lý bất đồng bộ ở trụ sở.
+
+\subsection{Tổng quan}
+
+Hệ thống theo kiến trúc microservices kết hợp hướng sự kiện, chia thành hai vùng:
+\begin{itemize}
+  \item \textbf{Edge} (đặt tại mỗi nhà máy): kiosk, gate-station, attendance và cổng xoay. Vùng này vẫn chạy khi mất kết nối về trụ sở.
+  \item \textbf{Central} (đặt tại trụ sở): identity, user-qr, reporting, hr-integration, audit-admin.
+\end{itemize}
+Mỗi service sở hữu một database riêng.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.64\textheight,keepaspectratio]{Tong_Hop/assets/media/ddb7f0ef8e777a19f3b96b08898d825196a1f162.png}
+\caption{Kiến trúc tổng thể của hệ thống.}
+\label{fig:kien-truc}
+\end{figure}
+
+\subsection{Các thành phần}
+
+\begingroup\small
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.28\linewidth-1.12\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.14\linewidth-0.56\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.14\linewidth-0.56\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.44\linewidth-1.76\tabcolsep\relax}@{}}
+\toprule\noalign{}
+\textbf{Thành phần} & \textbf{Vùng} & \textbf{Cổng} & \textbf{Vai trò} \\
+\midrule\endhead
+kiosk (kiosk-simulator, trang /kiosk) & Edge & CLI & Quét QR, ghi nhật ký trước khi gọi mạng, chạy được khi mất mạng \\
+gate-station & Edge & 8081 & Điều phối lượt quét, quyết định mở cổng \\
+attendance & Edge & 8082 & Lưu dữ liệu chấm công gốc, hiệu chỉnh, phát sự kiện \\
+turnstile-simulator & Edge & 8090 & Giả lập cổng xoay \\
+user-qr & Central & 8083 & Nhân viên, thiết bị, xác thực QR \\
+identity & Central & 8087 & Đăng nhập, TOTP, cấp JWT \\
+reporting & Central & 8084 & Hiện diện, cảnh báo gian lận, báo cáo, dashboard \\
+hr-integration & Central & 8085 & Đồng bộ sang HR/Payroll, đối soát, gửi lại \\
+audit-admin & Central & 8086 & Nhật ký kiểm toán chỉ thêm, chuỗi băm \\
+employee-app & Client & 5174 & Ứng dụng của nhân viên \\
+web-portal & Client & 5173 & Màn hình cho quản đốc, HR, quản trị viên, lãnh đạo \\
+RabbitMQ & Central & 5672 & Truyền sự kiện qua exchange tmc.events \\
+PostgreSQL & Edge, Central & 5432, 5433 & Database của từng service \\
+Redis & Edge & 6379 & Giữ chỗ mã QR dùng một lần, anti-passback \\
+\bottomrule\end{longtable}
+\endgroup
+
+\subsection{Giao tiếp giữa các service}
+
+Các lời gọi cần trả lời ngay dùng HTTP đồng bộ:
+\begin{itemize}
+  \item kiosk gọi gate-station (POST /kiosk/v1/scans), kèm header Idempotency-Key bằng mã lượt quét để gửi lại không bị tính hai lần;
+  \item gate-station gọi user-qr để xác thực QR, gọi attendance để ghi lượt quét, gọi cổng xoay để mở cổng;
+  \item mọi service lấy khóa công khai (JWKS) từ identity để kiểm JWT.
+\end{itemize}
+
+Mọi thay đổi còn lại đi qua sự kiện bất đồng bộ: service ghi sự kiện vào bảng outbox trong cùng transaction với dữ liệu, rồi một tiến trình riêng đẩy lên exchange tmc.events (Hình~\ref{fig:luong-su-kien}). Mỗi bên nhận có queue riêng, ghi nhận các thông điệp đã xử lý để bỏ qua bản trùng, và chuyển thông điệp sang hàng đợi lỗi (DLQ) sau 3 lần xử lý thất bại.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.64\textheight,keepaspectratio]{Tong_Hop/assets/media/6867064fa9c8aa2c33cfe3722cb1538de88b1494.png}
+\caption{Đường đi của sự kiện: outbox, exchange tmc.events, 3 queue và DLQ.}
+\label{fig:luong-su-kien}
+\end{figure}
+
+\begingroup\small
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.32\linewidth-1.28\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.42\linewidth-1.68\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.26\linewidth-1.04\tabcolsep\relax}@{}}
+\toprule\noalign{}
+\textbf{Queue} & \textbf{Sự kiện nhận} & \textbf{Bên nhận} \\
+\midrule\endhead
+tmc.reporting.attendance & Mọi sự kiện chấm công (attendance.*) & reporting \\
+tmc.hr.attendance & AttendanceConfirmed, AttendanceCorrected & hr-integration \\
+tmc.audit.events & AuditRecorded từ mọi service & audit-admin \\
+\bottomrule\end{longtable}
+\endgroup
+
+\subsection{Xác thực và phân quyền}
+
+\begin{itemize}
+  \item identity cấp JWT ký bằng ES256, hạn 15 phút. Các service kiểm chữ ký bằng JWKS, lưu đệm 5 phút.
+  \item Thiếu hoặc sai token: gate-station và ba service trung tâm trả 401, attendance và user-qr trả 403. Đúng token nhưng sai vai trò hoặc sai nhà máy luôn trả 403.
+  \item Vai trò và phạm vi nhà máy được kiểm trong từng use case chứ không chỉ ở controller.
+  \item Header giả lập vai trò chỉ dùng khi phát triển (profile local, inmem), bị tắt ở cấu hình chạy thật.
+\end{itemize}

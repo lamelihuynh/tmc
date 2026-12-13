@@ -1,0 +1,200 @@
+\section{Xác thực mã QR và quản lý danh tính (User/QR và Identity)}
+
+\subsection{Giới thiệu cụm chức năng}
+
+Phần này lo hai việc làm nền cho toàn hệ thống. Thứ nhất là định danh thiết bị và xác thực mã QR động tại cổng: quản lý khóa của điện thoại nhân viên, danh bạ nhân viên đủ điều kiện (ACTIVE/INACTIVE, nhà máy được vào), xác thực mã QR ngắn hạn do chính điện thoại ký, và phát gói đồng bộ xuống vùng biên để cổng vẫn chạy khi mất mạng. Thứ hai là xác thực nhân sự và phân quyền: đăng nhập có khóa tài khoản và MFA TOTP, cấp JWT ES256 kèm JWKS xoay khóa được, thư viện kiểm quyền dùng chung cho mọi service, và phát sự kiện kiểm toán không chứa dữ liệu cá nhân.
+
+\begingroup\small
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.22\linewidth-0.88\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.10\linewidth-0.4\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.40\linewidth-1.6\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.28\linewidth-1.12\tabcolsep\relax}@{}}
+\toprule\noalign{}
+\textbf{Module} & \textbf{Cổng} & \textbf{Vai trò} & \textbf{Dữ liệu, hợp đồng} \\
+\midrule\endhead
+user-qr & 8083 & Đăng ký, thay thế, thu hồi thiết bị gắn khóa P-256. Xác thực QR động (chỉ đọc). Danh bạ đủ điều kiện từ HR. Gói đồng bộ xuống biên. & CSDL user\_\allowbreak{}qr (devices, employees, outbox\_\allowbreak{}events), qr-token-policy.json \\
+identity & 8087 & Đăng nhập, băm mật khẩu PBKDF2, khóa 15 phút sau 5 lần sai, MFA TOTP (RFC 6238), cấp JWT ES256 hạn 15 phút, công bố và xoay khóa JWKS. & CSDL identity (outbox\_\allowbreak{}events) \\
+platform/security & thư viện & Vai trò, Principal, DataScope, luật RBAC phía máy chủ, kiểm Bearer JWT qua JWKS (JwtPrincipalVerifier, PrincipalResolver). & Dùng chung cho mọi service Java \\
+device-simulator & CLI & Giả lập điện thoại: sinh khóa ECDSA P-256, đăng ký khóa công khai, ký QR cho kiểm thử tự động. & Khóa cục bộ \\
+employee-app & 5174 & Ứng dụng web cho nhân viên: đăng nhập, sinh khóa trong trình duyệt, hiển thị QR động tự xoay, thu hồi thiết bị, trang kiosk /kiosk. & Khóa riêng không xuất được, lưu trong IndexedDB \\
+\bottomrule\end{longtable}
+\endgroup
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.7\textheight,keepaspectratio]{Tong_Hop/assets/media/qr-ngu-canh.png}
+\caption{Ngữ cảnh tương tác của user-qr và identity với ứng dụng nhân viên, vùng biên nhà máy và luồng kiểm toán.}
+\end{figure}
+
+\subsection{Cách hiện thực và luồng hoạt động}
+
+\subsubsection{Xử lý Issues Encountered: QR tĩnh bị lộ}
+
+BTL1 đã đề xuất mã QR động 30 giây, dùng một lần nhờ giữ chỗ jti trên Redis. Khi đối chiếu với tình huống I-2 (QR tĩnh bị lộ dẫn tới vào trái phép hoặc chấm công hộ), thiết kế BTL1 vẫn còn bốn lỗ hổng. Bảng sau nêu từng lỗ hổng và cách BTL2 vá theo ADR-12, ADR-08, ADR-09 và ADR-15.
+
+\begingroup\small
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.28\linewidth-1.12\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.24\linewidth-0.96\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.48\linewidth-1.92\tabcolsep\relax}@{}}
+\toprule\noalign{}
+\textbf{Lỗ hổng ở BTL1} & \textbf{Nguy cơ} & \textbf{Cách vá ở BTL2} \\
+\midrule\endhead
+L1: luồng thay thế của UC-07, UC-08 vẫn cho gửi QR tĩnh qua email, hiệu lực theo ngày. & Chụp màn hình hoặc chuyển tiếp email là chấm công hộ được cả ngày. & Bỏ hẳn QR tĩnh qua email. Người không có điện thoại đi đường lùi UC-06: bảo vệ xác minh nhân thân, mở cổng thủ công có lý do và ghi audit. \\
+L2: QR do máy chủ sinh và ký, điện thoại mất mạng thì không làm mới được. & Nhân viên ở vùng sóng yếu bị kẹt tại cổng, tạo áp lực quay lại QR tĩnh. & Điện thoại tự ký JWS bằng khóa riêng ECDSA P-256 (WebCrypto, extractable = false), nên vẫn tạo QR khi mất mạng. \\
+L3: token chỉ gắn với nhân viên, không gắn với thiết bị, chưa xử lý đăng ký đồng thời. & Chiếm phiên đăng nhập trên máy khác là tạo được QR hợp lệ, đăng ký song song có thể sinh hai thiết bị ACTIVE. & Ràng buộc thiết bị: bảng devices có chỉ mục duy nhất một phần uq\_\allowbreak{}one\_\allowbreak{}active\_\allowbreak{}device\_\allowbreak{}per\_\allowbreak{}employee. Đăng ký mới tự thu hồi thiết bị cũ trong cùng transaction, hai yêu cầu song song thì một bên nhận 409 kèm audit. \\
+L4: kiosk mất mạng thì không dùng được Redis, chưa đồng bộ nhân viên nghỉ việc, chưa có luật phát hiện gian lận. & Quét lại ảnh chụp trên kiosk offline hoặc giữa hai kiosk, dùng máy cũ sau khi nghỉ việc, quét ở hai nhà máy liên tiếp. & Bốn lớp chống dùng lại R1--R4 (Hình bên dưới). Bảng employees tự thu hồi thiết bị khi HR chuyển nhân viên sang INACTIVE, gói đồng bộ /internal/v1/sync-bundle mang cả deviceKeys và employees. \\
+Xác thực còn giả lập bằng header, chưa có MFA, audit chưa bền. & Giả mạo vai trò qua header, dò mật khẩu quản trị, mất dấu kiểm toán khi broker lỗi. & JWT ES256 hạn 15 phút, JWKS hỗ trợ xoay khóa, tắt header dev ở profile mặc định, TOTP cho HR\_\allowbreak{}STAFF và SYSTEM\_\allowbreak{}ADMIN, AuditRecorded ghi qua outbox cùng transaction với nghiệp vụ, mô hình đe dọa STRIDE 7 kịch bản. \\
+\bottomrule\end{longtable}
+\endgroup
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.5\textheight,keepaspectratio]{Tong_Hop/assets/media/qr-bon-lop-r1-r4.png}
+\caption{Bốn lớp chống dùng lại QR: R1 tại gate-station, R2 tại kiosk offline, R3 khi nhập lô, R4 ở reporting.}
+\end{figure}
+
+Một quyết định quan trọng là VerifyQrTokenUseCase của user-qr \emph{chỉ đọc}, không giữ chỗ jti. Việc giữ và nhả jti đặt ở gate-station (lớp R1), để khi cổng xoay báo kẹt hoặc mất kết nối thì gate-station nhả khóa an toàn mà không làm kẹt nhân viên. Chính sách token nằm trong một file hợp đồng chung qr-token-policy.json (ES256, hạn mặc định 30 giây, tối đa 60 giây, lệch đồng hồ 60 giây, chỉ cho phép 6 claim sub, jti, iat, exp, fac, nonce) và được kiểm tự động ở cả ba nơi dùng: user-qr, kiosk-simulator và employee-app.
+
+\subsubsection{Kiến trúc module}
+
+Cả user-qr và identity theo kiến trúc hexagonal, được ArchUnit (ArchitectureTest) kiểm ở mức bytecode: domain không phụ thuộc Spring hay hạ tầng, mọi thao tác lưu trữ, mật mã và audit đều đi qua port. Hai service có database riêng trên PostgreSQL trung tâm (lược đồ ở phần cơ sở dữ liệu). Bảng employees chỉ lưu UUID, trạng thái và mã nhà máy, không lưu họ tên, CCCD hay email (ADR-09).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.6\textheight,keepaspectratio]{Tong_Hop/assets/media/qr-hexagonal.png}
+\caption{Kiến trúc hexagonal của user-qr, identity và thư viện platform/security.}
+\end{figure}
+
+\begingroup\small
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.08\linewidth-0.32\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.60\linewidth-2.4\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.32\linewidth-1.28\tabcolsep\relax}@{}}
+\toprule\noalign{}
+\textbf{SOLID} & \textbf{Áp dụng} & \textbf{Bằng chứng} \\
+\midrule\endhead
+S & TokenVerificationPolicy giữ luật thời gian của QR, NimbusTokenCodec giữ phần đọc JWS và chặn claim lạ, VerifyQrTokenUseCase chỉ điều phối. Ở identity, Account giữ luật khóa tài khoản, AuthenticateUseCase kiểm thông tin đăng nhập, LoginUseCase chỉ cấp JWT khi kết quả là GRANTED. & Adr12TokenVerificationTest, AuthenticationTest \\
+O & AuthenticateUseCase chỉ phụ thuộc IMfaVerifier. Nâng từ bản giả sang TOTP chỉ cần thêm TotpMfaVerifier và đổi bean, không sửa use case. Chuyển từ in-memory sang PostgreSQL và RabbitMQ chỉ đổi adapter theo profile. & TotpLoginApiTest, SyncBundleTest, EmployeeDirectoryIT \\
+L & InMemoryDeviceKeyRegistry và JdbcDeviceKeyRegistry cùng giữ bất biến một thiết bị ACTIVE và cùng ném ActiveDeviceConflictException khi xung đột. Hai bản IEmployeeDirectory cùng giữ bản ghi INACTIVE, bản mới hơn thắng. LoggingAuditLog và OutboxAuditLog cùng không ghi bí mật. & DeviceRegistrationConflictTest, ConcurrentDeviceRegistrationIT, DeviceAuditOutboxIT \\
+I & Port tách theo người gọi: IDeviceManagement, IEmployeeEligibility, IQRValidation, ISyncBundle. Controller cũng tách: DeviceController, EmployeeEligibilityController, QrVerifyController, nên service nội bộ chỉ cần xác thực QR không phụ thuộc thao tác quản trị. & DeviceAndVerifyApiTest, EmployeeEligibilityApiTest \\
+D & VerifyQrTokenUseCase chỉ biết ITokenCodec và IDeviceKeyRegistry, không import thư viện Nimbus. Use case dùng ITransactionRunner, IAuditLog, IClock, không phụ thuộc Spring hay JdbcTemplate. Adapter chỉ được lắp ở bootstrap (UserQrConfig, IdentityConfig, OutboxConfig). & ArchitectureTest \\
+\bottomrule\end{longtable}
+\endgroup
+
+Giới hạn hiện tại: IAccountRepository và khóa bí mật TOTP của identity mới có bản trong bộ nhớ, vì phần quản lý vòng đời tài khoản chưa làm trong đợt này. Do port đã tách sẵn, thêm adapter JDBC sau này không phải sửa AuthenticateUseCase.
+
+\subsubsection{Vòng đời thiết bị và xác thực QR}
+
+Nhân viên đăng ký thiết bị bằng khóa công khai, điện thoại tự ký QR kể cả khi mất mạng, gate-station gửi QR sang user-qr để xác thực theo thứ tự fail-secure. Khi HR chuyển nhân viên sang INACTIVE, thiết bị đang ACTIVE bị thu hồi trong cùng transaction và thay đổi đi xuống biên qua gói đồng bộ.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.6\textheight,keepaspectratio]{Tong_Hop/assets/media/qr-luong-thiet-bi.png}
+\caption{Đăng ký thiết bị (409 khi song song), tự ký QR, xác thực 6 bước và thu hồi khi HR vô hiệu hóa nhân viên.}
+\end{figure}
+
+\subsubsection{Đăng nhập, MFA và JWT}
+
+Tài khoản HR và Admin phải nhập mã TOTP sau mật khẩu. Mã được kiểm trong cửa sổ ±1 bước 30 giây và không dùng lại được trong cùng bước. Identity ký JWT bằng khóa ES256, các service khác kiểm chữ ký qua /.well-known/jwks.json. JWKS công bố cả khóa cũ trong thời gian xoay khóa, nên token đang lưu hành không bị từ chối đột ngột.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.6\textheight,keepaspectratio]{Tong_Hop/assets/media/qr-luong-dang-nhap.png}
+\caption{Đăng nhập có MFA TOTP, cấp JWT ES256 và xoay khóa JWKS.}
+\end{figure}
+
+\subsubsection{Giao diện}
+
+Các ảnh dưới đây chụp từ hệ thống chạy thật (identity, user-qr, gate-station, attendance, turnstile-simulator cùng employee-app và web-portal).
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}{0.24\linewidth}\centering\includegraphics[width=\linewidth]{Tong_Hop/assets/media/qr-app-1.png}\caption{Đăng nhập}\end{subfigure}\hfill
+\begin{subfigure}{0.24\linewidth}\centering\includegraphics[width=\linewidth]{Tong_Hop/assets/media/qr-app-2.png}\caption{Đăng ký thiết bị}\end{subfigure}\hfill
+\begin{subfigure}{0.24\linewidth}\centering\includegraphics[width=\linewidth]{Tong_Hop/assets/media/qr-app-3.png}\caption{QR động}\end{subfigure}\hfill
+\begin{subfigure}{0.24\linewidth}\centering\includegraphics[width=\linewidth]{Tong_Hop/assets/media/qr-app-4.png}\caption{Quét thành công}\end{subfigure}
+\caption{Hành trình của nhân viên trên employee-app.}
+\end{figure}
+
+\begin{itemize}
+  \item \textbf{Đăng nhập}: gọi POST /auth/v1/login, báo rõ từng kết quả DENIED, LOCKED, MFA\_\allowbreak{}REQUIRED, NOT\_\allowbreak{}EMPLOYEE.
+  \item \textbf{Đăng ký thiết bị}: trình duyệt sinh cặp khóa P-256 không xuất được, giữ khóa riêng trong IndexedDB, chỉ gửi khóa công khai lên POST /self-service/v1/devices.
+  \item \textbf{QR động}: mã hạn 30 giây có đồng hồ đếm ngược, được ký lại ngay trên máy trước khi hết hạn. Nút gửi tới cổng đi qua gate-station, user-qr, cổng xoay và trả ALLOWED.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}{0.24\linewidth}\centering\includegraphics[width=\linewidth]{Tong_Hop/assets/media/qr-gian-lan-1.png}\caption{Ảnh chụp màn hình}\end{subfigure}\hfill
+\begin{subfigure}{0.24\linewidth}\centering\includegraphics[width=\linewidth]{Tong_Hop/assets/media/qr-gian-lan-2.png}\caption{QR sống 24 giờ}\end{subfigure}\hfill
+\begin{subfigure}{0.24\linewidth}\centering\includegraphics[width=\linewidth]{Tong_Hop/assets/media/qr-gian-lan-3.png}\caption{QR chứa họ tên}\end{subfigure}\hfill
+\begin{subfigure}{0.24\linewidth}\centering\includegraphics[width=\linewidth]{Tong_Hop/assets/media/qr-gian-lan-4.png}\caption{Nội dung token}\end{subfigure}
+\caption{Thử các kiểu gian lận ngay trên employee-app.}
+\end{figure}
+
+\begin{itemize}
+  \item Gửi lại một QR đã quét (giả lập ảnh chụp màn hình): lớp R1 từ chối với QR\_\allowbreak{}ALREADY\_\allowbreak{}USED.
+  \item QR có thời hạn 24 giờ: TokenVerificationPolicy từ chối với MALFORMED\_\allowbreak{}TOKEN vì vượt 60 giây.
+  \item QR có thêm claim họ tên: NimbusTokenCodec từ chối với MALFORMED\_\allowbreak{}TOKEN vì vi phạm ADR-09.
+  \item Phần giải mã token cho thấy header ES256 kèm kid và payload chỉ gồm các claim chuẩn, không có dữ liệu cá nhân.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}{0.40\linewidth}\centering\includegraphics[width=\linewidth,height=.45\textheight,keepaspectratio]{Tong_Hop/assets/media/qr-kiosk-hop-le.png}\caption{QR hợp lệ: ALLOWED}\end{subfigure}\hspace{1cm}
+\begin{subfigure}{0.40\linewidth}\centering\includegraphics[width=\linewidth,height=.45\textheight,keepaspectratio]{Tong_Hop/assets/media/qr-kiosk-thu-hoi.png}\caption{Ngay sau khi thu hồi: DEVICE\_\allowbreak{}REVOKED}\end{subfigure}
+\caption{Trang /kiosk trước và ngay sau khi nhân viên thu hồi thiết bị.}
+\end{figure}
+
+Đăng nhập của HR và Admin trên web portal hiện ô nhập mã TOTP khi identity trả MFA\_\allowbreak{}REQUIRED, ảnh màn hình nằm ở phần giao diện của web portal.
+
+\subsection{Kết quả kiểm thử theo FR và NFR}
+
+Bộ unit test, kiểm tra kiến trúc, kiểm thử hợp đồng và integration test trên PostgreSQL 16 thật (Testcontainers, Flyway) đều chạy trên mã nguồn hiện tại (JDK 21, Windows 11, Docker Desktop).
+
+\begingroup\small
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.26\linewidth-1.04\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.14\linewidth-0.56\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.60\linewidth-2.4\tabcolsep\relax}@{}}
+\toprule\noalign{}
+\textbf{Phạm vi} & \textbf{Kết quả} & \textbf{Lớp kiểm thử tiêu biểu} \\
+\midrule\endhead
+user-qr, unit và ArchUnit & 30/30 & Adr12TokenVerificationTest (14 ca), QrTokenPolicyContractTest, SyncBundleTest, DeviceRegistrationConflictTest, DeviceAndVerifyApiTest, BearerTokenApiTest \\
+user-qr, integration & 13/13 & ConcurrentDeviceRegistrationIT (song song trả 201 và 409), EmployeeDirectoryIT, UserQrPersistenceIT, DeviceAuditOutboxIT, DefaultProfileAuditIT \\
+identity, unit và ArchUnit & 30 đạt, 2 bỏ qua & TotpMfaVerifierTest (gồm vector RFC 6238 Appendix B), TotpLoginApiTest, LoginApiTest, SigningKeyRotationTest, JwksRotationApiTest, AuthenticationTest \\
+identity, integration & 1/1 & IdentityOutboxIT: outbox còn nguyên sau khi khởi động lại \\
+platform/security & 13/13 & JwtPrincipalVerifierTest, PrincipalHeadersTest, RbacTest \\
+device-simulator & 6/6 & TokenSignerTest \\
+employee-app (Vitest) & 10/10 & token.test.ts (ký ES256), api.test.ts (gửi Bearer, gặp 401 thì về đăng nhập) \\
+Demo đầu cuối & 3/3 & online, offline, timeout, cùng 11 kịch bản trên giao diện ở mục trên \\
+\bottomrule\end{longtable}
+\endgroup
+
+\begingroup\small
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.10\linewidth-0.4\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.46\linewidth-1.84\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.14\linewidth-0.56\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.30\linewidth-1.2\tabcolsep\relax}@{}}
+\toprule\noalign{}
+\textbf{Mã} & \textbf{Hiện thực} & \textbf{Kết quả} & \textbf{Bằng chứng} \\
+\midrule\endhead
+FR-03 & HR chuyển nhân viên sang INACTIVE qua PUT /hr/v1/employees/\{id\}/eligibility, thiết bị ACTIVE bị thu hồi và ghi audit cùng transaction, xuống biên qua gói đồng bộ. & Đạt & EmployeeDirectoryIT, EmployeeEligibilityApiTest, SyncBundleTest \\
+FR-04 & Mỗi nhân viên tối đa một thiết bị ACTIVE nhờ chỉ mục duy nhất một phần, đăng ký song song trả 409. & Đạt & UserQrPersistenceIT, ConcurrentDeviceRegistrationIT \\
+FR-05 & Bỏ QR tĩnh qua email, QR động hiển thị trên employee-app và chạy cả khi mất mạng. & Đạt & token.test.ts \\
+FR-06 & Nhân viên tự thu hồi hoặc HR, Admin thu hồi, quét sau đó nhận DEVICE\_\allowbreak{}REVOKED ngay. & Đạt & DeviceAndVerifyApiTest, DeviceAuditOutboxIT \\
+FR-07 & QR được ký lại ngay trên thiết bị trước khi hết hạn, không cần mạng. & Đạt & token.test.ts, TokenSignerTest \\
+FR-08 & Bảng employees bền vững, dữ liệu mẫu chung employee-seed.json, API cho HR cập nhật trạng thái và nhà máy. & Đạt một phần: chưa nhận sự kiện vòng đời từ hệ thống HR thật & EmployeeDirectoryIT, EmployeeSeedContractTest \\
+FR-10 & Danh sách nhà máy của nhân viên đi trong gói đồng bộ, cả gate-station và kiosk offline kiểm đúng phạm vi. & Đạt & SyncBundleTest, KioskAppTest \\
+FR-19 & Hợp đồng chung qr-token-policy.json, xác thực ES256 chỉ đọc, chống dùng lại bốn lớp R1--R4. & Đạt & Adr12TokenVerificationTest, QrTokenPolicyContractTest \\
+NFR-01 & Rbac và PrincipalResolver kiểm JWT, vai trò và phạm vi nhà máy trong use case, header dev tắt ở profile mặc định. & Đạt & RbacTest, JwtPrincipalVerifierTest, BearerTokenApiTest \\
+NFR-02 & Mọi thao tác nhạy cảm (thiết bị, HR, đăng nhập, khóa, MFA) ghi vào outbox cùng transaction rồi chuyển tới audit-admin. & Đạt & DeviceAuditOutboxIT, LoginAuditApiTest, IdentityOutboxIT \\
+NFR-03 & TOTP chống dùng lại, khóa 15 phút sau 5 lần sai, JWT hạn 15 phút, xoay khóa JWKS. & Đạt một phần: chưa hết phiên khi không hoạt động, chưa hủy JWT trước hạn & TotpMfaVerifierTest, AuthenticationTest, SigningKeyRotationTest \\
+NFR-04 & Không có dữ liệu cá nhân trong QR, bảng employees, devices và sự kiện audit, mô hình đe dọa STRIDE. & Đạt một phần: chưa cấu hình TLS và AES-256 ở môi trường local & Adr12TokenVerificationTest, DeviceAuditOutboxIT \\
+NFR-05, AC-04 & Kiểm chữ ký theo khóa của thiết bị ACTIVE, khớp thiết bị với nhân viên, từ chối token sống quá 60 giây, lệch giờ, đã dùng hoặc đã thu hồi. & Đạt & Adr12TokenVerificationTest, DeviceAndVerifyApiTest, demo online và offline \\
+AC-05 & Payload AuditRecorded chỉ mang UUID, mã hành động và kết quả, không mang token, mật khẩu hay jti. & Đạt & DeviceAuditOutboxIT, DefaultProfileAuditIT \\
+AC-06 & Bearer JWT kiểm qua JWKS, chặn sai quyền bằng 403, chặn header giả ở profile mặc định. & Đạt & BearerTokenApiTest, JwksRotationApiTest \\
+\bottomrule\end{longtable}
+\endgroup

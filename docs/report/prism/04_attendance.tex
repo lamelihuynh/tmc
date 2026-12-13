@@ -1,0 +1,220 @@
+\section{Ghi nhận và hậu kiểm chấm công (Attendance)}
+
+\subsection{Giới thiệu cụm chức năng}
+
+Attendance Service (cổng 8082) là nguồn dữ liệu chuẩn (system of record) của chấm công: lưu lượt ra vào, bản ghi công và phát sự kiện chấm công cho các service khác. Các chức năng ở phần này xoay quanh hai mục tiêu. Thứ nhất, dữ liệu chấm công không được mất hay lệch khi cơ sở dữ liệu hoặc broker gặp sự cố. Thứ hai, HR có công cụ hậu kiểm: xem các lượt offline bất thường, hiệu chỉnh bản công sai và xác minh lượt mở cổng thủ công trước khi tính công.
+
+\begingroup\small
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.30\linewidth-1.2\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.50\linewidth-2\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.20\linewidth-0.8\tabcolsep\relax}@{}}
+\toprule\noalign{}
+\textbf{Chức năng} & \textbf{Nội dung} & \textbf{Yêu cầu} \\
+\midrule\endhead
+Ghi lượt quét nguyên tử & Lượt quét và sự kiện outbox ghi trong cùng một transaction, lỗi giữa chừng thì cả hai cùng rollback. & NFR-07 \\
+Phát sự kiện tin cậy & Outbox chỉ chuyển sang PUBLISHED khi RabbitMQ xác nhận, broker gián đoạn thì sự kiện chờ ở PENDING. & NFR-07, AC-02 \\
+Hàng đợi bất thường offline & API cho HR xem các lượt offline dùng lại token hoặc vi phạm anti-passback. & FR-18, FR-26 \\
+Hiệu chỉnh chấm công & HR sửa giờ hoặc chiều ra/vào mà vẫn giữ bản ghi gốc. & FR-26 \\
+Xác minh mở cổng thủ công & Lượt mở tay chỉ được tính công sau khi HR xác nhận. & FR-20, UC-06 \\
+Chỉ số vận hành & Đếm outbox tồn đọng và lượt GATE\_\allowbreak{}UNKNOWN qua Actuator. & FR-33, FR-34, AC-11 \\
+\bottomrule\end{longtable}
+\endgroup
+
+\subsection{Cách hiện thực và luồng hoạt động}
+
+\subsubsection{Kiến trúc module}
+
+Attendance Service tách logic nghiệp vụ khỏi lưu trữ, phát sự kiện và REST API. Use case chỉ phụ thuộc các port (repository, ITransactionRunner), còn adapter PostgreSQL, in-memory và RabbitMQ được lắp ở tầng bootstrap theo profile.
+
+\begingroup\small
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.20\linewidth-0.8\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.42\linewidth-1.68\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.38\linewidth-1.52\tabcolsep\relax}@{}}
+\toprule\noalign{}
+\textbf{Lớp} & \textbf{Vai trò} & \textbf{Thành phần chính} \\
+\midrule\endhead
+REST & API cho kiosk, gate-station và HR, kiểm vai trò và phạm vi nhà máy. & HrAttendanceController, GET /hr/v1/anomalies \\
+Application & Điều phối ghi nhận, hiệu chỉnh, xác minh, truy vấn và phát outbox. & CorrectAttendanceUseCase, VerifyManualAttendanceUseCase, PublishOutboxUseCase \\
+Transaction & Gom các thao tác ghi vào một giao dịch. & ITransactionRunner, SpringTransactionRunner \\
+Lưu trữ & Lượt quét, bản công, hiệu chỉnh và outbox trên PostgreSQL. & Các JDBC repository, JdbcOutboxRepository \\
+Messaging & Phát sự kiện lên exchange tmc.events, chờ xác nhận của broker. & AmqpEnvelopePublisher \\
+Giám sát & Đăng ký chỉ số vận hành. & AttendanceMetricsConfig, Micrometer, Spring Boot Actuator \\
+\bottomrule\end{longtable}
+\endgroup
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.64\textheight,keepaspectratio]{Tong_Hop/assets/media/image15.png}
+\caption{Kiến trúc thành phần của Attendance Service.}
+\end{figure}
+
+Mỗi use case giữ một trách nhiệm (SRP) và phụ thuộc vào port thay vì JDBC (DIP), nên adapter in-memory và PostgreSQL thay thế được cho nhau mà không đổi nghiệp vụ. Người sửa hoặc xác minh được lấy từ danh tính đã xác thực, header phát triển chỉ được chấp nhận ở profile local và inmem.
+
+\subsubsection{Ghi lượt quét và outbox trong cùng transaction}
+
+Mỗi lượt quét phải ghi vào hai bảng: access\_\allowbreak{}attempts (kết quả lượt quét) và outbox\_\allowbreak{}events (sự kiện cần phát). Nếu hai thao tác tách rời, một lỗi giữa chừng sẽ để lại lượt quét không có sự kiện, hoặc sự kiện cho một lượt quét không tồn tại, khiến các service phía sau lệch dữ liệu. Vì vậy mọi thao tác ghi đi qua ITransactionRunner, hiện thực bằng SpringTransactionRunner (TransactionTemplate): thành công thì commit cả hai, có ngoại lệ thì cả hai cùng rollback.
+
+Tính chất này được kiểm trên PostgreSQL 16 thật (Testcontainers) chứ không chỉ trên repository in-memory: ném lỗi sau khi đã ghi cả hai bảng rồi kiểm rằng không còn dòng nào sót lại.
+
+\subsubsection{Phát sự kiện qua outbox khi RabbitMQ gián đoạn}
+
+PublishOutboxUseCase đọc các sự kiện PENDING theo thứ tự seq và chuyển cho AmqpEnvelopePublisher. Sự kiện được gửi lên topic exchange tmc.events với routing key dạng attendance.<EventType>, bật publisher confirm (publisher-confirm-type: correlated).
+
+\begin{itemize}
+  \item Broker trả ACK: dòng outbox chuyển sang PUBLISHED.
+  \item Broker trả NACK, hết giờ chờ hoặc mất kết nối: dòng vẫn ở PENDING, vòng phát dừng tại đúng dòng đó để giữ thứ tự và thử lại ở chu kỳ sau.
+\end{itemize}
+
+Nhờ vậy hệ thống không bao giờ đánh dấu PUBLISHED cho một sự kiện broker chưa nhận. Ngược lại, một sự kiện có thể được gửi lại sau khi broker phục hồi, nên mọi consumer đều khử trùng theo messageId.
+
+\subsubsection{Hàng đợi bất thường offline cho HR}
+
+Khi kiosk mất mạng, lượt quét được xác thực cục bộ rồi nhập lô về khi có mạng lại. Lúc nhập, attendance gắn cờ hai loại bất thường:
+\begin{itemize}
+  \item TOKEN\_\allowbreak{}REUSED\_\allowbreak{}OFFLINE: một mã QR được dùng lại trong lúc offline.
+  \item ANTI\_\allowbreak{}PASSBACK\_\allowbreak{}OFFLINE: vào hoặc ra hai lần liên tiếp cùng chiều trong lúc offline.
+\end{itemize}
+
+API GET /hr/v1/anomalies trả danh sách các lượt này, lọc theo nhà máy, khoảng thời gian và giới hạn số dòng. Chỉ vai trò HR\_\allowbreak{}STAFF được gọi, các vai trò khác nhận HTTP 403. API chỉ đọc, không làm thay đổi luồng ghi nhận chấm công chính.
+
+\subsubsection{Hiệu chỉnh chấm công}
+
+HR gửi POST /hr/v1/attendance/\{attemptId\}/corrections với correctionId, thời gian, chiều ra/vào mới và mã lý do. CorrectAttendanceUseCase kiểm tra vai trò HR\_\allowbreak{}STAFF, phạm vi nhà máy và bản ghi đã tính công. Use case khóa hàng lượt gốc trong PostgreSQL để tuần tự hóa các hiệu chỉnh đồng thời, sau đó thêm một AttendanceCorrection có số revision và giá trị trước/sau. Dữ liệu gốc không bị sửa. Revision mới nhất được áp dụng khi tra cứu chiều ra/vào gần nhất.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.64\textheight,keepaspectratio]{Tong_Hop/assets/media/image13.png}
+\caption{Luồng hiệu chỉnh chấm công.}
+\end{figure}
+
+Nếu không đủ quyền hoặc lượt chưa tính công, yêu cầu bị từ chối. Gửi lại cùng khóa, dữ liệu và người sửa thì nhận lại revision đã lưu, còn khóa trùng nhưng khác nội dung, lượt gốc hoặc người sửa thì nhận HTTP 409. Bản hiệu chỉnh và hai sự kiện AttendanceCorrected, AuditRecorded được lưu trong cùng transaction.
+
+\subsubsection{Xác minh lượt mở cổng thủ công}
+
+HR gửi POST /hr/v1/attempts/\{attemptId\}/verify-manual kèm mã lý do. VerifyManualAttendanceUseCase chỉ chấp nhận lượt MANUAL đã COMMITTED, không có cờ bất thường và đã xác định được nhân viên, chiều ra/vào. Lượt chưa xác minh chưa có bản ghi công.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.64\textheight,keepaspectratio]{Tong_Hop/assets/media/image14.png}
+\caption{Luồng xác minh lượt mở cổng thủ công.}
+\end{figure}
+
+Migration V3 bổ sung thông tin xác minh. Xác minh lưu người thực hiện, mã lý do, thời điểm, tăng version một lần và giữ trạng thái COMMITTED. Bản công và bằng chứng xác minh được commit cùng hai sự kiện AttendanceConfirmed và AuditRecorded. Gửi lại cùng attemptId thì nhận kết quả đã lưu, cổng không mở lần nữa.
+
+\subsubsection{Chỉ số vận hành}
+
+Hai tình trạng cần phát hiện sớm khi vận hành là outbox bị nghẽn âm thầm và số lượt chưa rõ cổng đã mở hay chưa tăng cao. AttendanceMetricsConfig đăng ký hai gauge qua Micrometer, đọc được tại /actuator/metrics:
+
+\begingroup\small
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.42\linewidth-1.68\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.58\linewidth-2.32\tabcolsep\relax}@{}}
+\toprule\noalign{}
+\textbf{Metric} & \textbf{Ý nghĩa} \\
+\midrule\endhead
+tmc.attendance.outbox.stale & Số dòng outbox PENDING quá 5 phút, lấy từ IOutboxRepository.countPendingOlderThan. \\
+tmc.attendance.attempts.gate\_\allowbreak{}unknown & Số lượt đang ở GATE\_\allowbreak{}UNKNOWN, lấy từ IAttemptRepository.countByStatus. \\
+\bottomrule\end{longtable}
+\endgroup
+
+Giá trị được đọc trực tiếp từ cơ sở dữ liệu mỗi lần truy vấn metric, nên phản ánh đúng tình trạng hiện tại.
+
+\subsubsection{Giao diện}
+
+HR thao tác trên trang \emph{Bất thường offline} của web portal (hình ở mục giao diện HR của phần Kiosk, cổng thông tin và các dịch vụ trung tâm). Trang gồm hàng đợi bất thường lấy từ GET /hr/v1/anomalies và panel hiệu chỉnh, xác minh theo mã lượt. Hàng đợi hiển thị loại bất thường, nhà máy, cổng, thời điểm và mã lượt (UUID) thay cho thông tin cá nhân của nhân viên.
+
+\begin{itemize}
+  \item Tài khoản không phải HR (ví dụ bảo vệ) mở trang thì nhận thông báo không có quyền (HTTP 403).
+  \item Hiệu chỉnh một lượt hợp lệ, hoặc xác minh một lượt mở cổng thủ công hợp lệ, thì hệ thống xác nhận thành công và lượt được tính công.
+  \item Hiệu chỉnh hoặc xác minh một lượt đang nằm trong hàng đợi bất thường, hoặc một lượt không phải mở thủ công, thì bị từ chối với HTTP 409. Lượt bất thường phải được xử lý trước, không sửa thẳng được.
+\end{itemize}
+
+Mã trả về của các API: 200 khi thành công, 400 khi dữ liệu sai, 403 khi không đủ quyền, 404 khi lượt không tồn tại, 409 khi xung đột hoặc lượt không đủ điều kiện.
+
+\subsubsection{Xử lý mất kết nối}
+
+Phase 1 đã có hàng đợi offline và outbox, nhưng chưa mô tả đầy đủ trường hợp mạng đứt giữa các bước giao dịch. ADR-11 bổ sung journal ghi trước khi gọi mạng, máy trạng thái AccessAttempt, khóa lũy đẳng attemptId và cơ chế phục hồi, đối soát. Bảng sau tóm tắt bảy điểm mất kết nối và cơ chế phối hợp giữa các module trong hệ thống.
+
+\begingroup\small
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.1338\linewidth-0.5352\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.3949\linewidth-1.5796\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.4713\linewidth-1.8852\tabcolsep\relax}@{}}
+\toprule\noalign{}
+\textbf{Điểm} & \textbf{Tình huống} & \textbf{Cơ chế xử lý} \\
+\midrule\endhead
+P1 & Kiosk gửi nhưng mất phản hồi & Gửi lại cùng attemptId và trả kết quả cũ nếu có. \\
+P2 & Mất kết nối sau khi giữ token & Khi hết TTL, phục hồi lượt RESERVED sang DENIED/SYSTEM\_\allowbreak{}RETRY. \\
+P3 & Lệnh mở cổng bị timeout & Lưu GATE\_\allowbreak{}UNKNOWN và hỏi trạng thái cổng. Chờ đối soát trước khi quyết định. \\
+P4 & Cổng đã mở, chưa commit DB & Phục hồi từ GATE\_\allowbreak{}COMMANDED đã lưu và đối soát như P3. \\
+P5 & DB commit, kiosk mất phản hồi & Gửi lại cùng khóa, nhận COMMITTED, tránh tạo công lần hai. \\
+P6 & Mất LAN trước lượt quét & Ghi journal, xác thực và mở cổng cục bộ. Nhập lô khi có mạng và đánh dấu bất thường. \\
+P7 & Đứt WAN hoặc broker lỗi & Outbox giữ PENDING, phát lại khi phục hồi. Consumer khử trùng theo messageId. \\
+\bottomrule\end{longtable}
+\endgroup
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.64\textheight,keepaspectratio]{Tong_Hop/assets/media/image16.png}
+\caption{Phục hồi khi chưa xác định kết quả mở cổng theo ADR-11.}
+\end{figure}
+
+Phần của Attendance trong bảng trên được hiện thực như sau:
+\begin{itemize}
+  \item \textbf{Lỗi cơ sở dữ liệu giữa lúc ghi} (P4, P5): lượt quét và outbox cùng một transaction, nên không bao giờ chỉ ghi được một nửa. Nếu mất kết nối sau commit, khóa lũy đẳng attemptId cho phép gửi lại mà không nhân đôi công.
+  \item \textbf{Broker lỗi} (P7): publisher confirm giữ sự kiện ở PENDING cho tới khi có ACK, trạng thái PUBLISHED thuộc outbox chứ không thuộc lượt quét.
+  \item \textbf{Nhập lô offline} (P6): lượt vi phạm được gắn cờ và đưa vào hàng đợi bất thường cho HR thay vì âm thầm tính công. Gate-station cập nhật anti-passback theo các lượt attendance chấp nhận, nên lượt online kế tiếp không lặp được cùng chiều.
+  \item \textbf{Sự cố kéo dài}: hai chỉ số outbox tồn đọng và GATE\_\allowbreak{}UNKNOWN cho đội vận hành thấy vấn đề trước khi dữ liệu bị trễ nhiều.
+  \item \textbf{Hậu kiểm}: lượt mở tay chưa được tính công cho tới khi HR xác minh, bản công sai giờ hoặc chiều được sửa bằng revision mới.
+\end{itemize}
+
+NFR-09 được mở rộng với mục tiêu không mất, không trùng bản ghi khi đứt mạng ở bất kỳ bước nào, UC-08 bổ sung journal trước khi gửi, gửi lại cùng khóa và đối soát trạng thái chưa xác định. Đổi lại, giải pháp cần thêm lưu trữ, job phục hồi và thời gian đối soát. Phục hồi toàn hệ thống trên hạ tầng thật cần được kiểm chứng riêng.
+
+\subsection{Kết quả kiểm thử theo FR và NFR}
+
+Unit test và integration test của module được chạy lại toàn bộ bằng lệnh:
+
+\begin{center}
+\texttt{.\textbackslash gradlew.bat :services:attendance:test :services:attendance:integrationTest -{}-rerun-tasks}
+\end{center}
+
+Integration test dùng PostgreSQL 16 và RabbitMQ 3.13 qua Testcontainers. Kết quả 125/125 ca thành công, không có ca thất bại hay bỏ qua. Báo cáo HTML nằm ở services/attendance/build/reports/tests/.
+
+\begingroup\small
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.30\linewidth-1.2\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.14\linewidth-0.56\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.14\linewidth-0.56\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.14\linewidth-0.56\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.28\linewidth-1.12\tabcolsep\relax}@{}}
+\toprule\noalign{}
+\textbf{Loại} & \textbf{Số ca} & \textbf{Đạt} & \textbf{Lỗi} & \textbf{Thời gian} \\
+\midrule\endhead
+Unit test & 104 & 104 & 0 & 6,2 s \\
+Integration test & 21 & 21 & 0 & 20,3 s \\
+\bottomrule\end{longtable}
+\endgroup
+
+\begingroup\small
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.1338\linewidth-0.5352\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.3949\linewidth-1.5796\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.4713\linewidth-1.8852\tabcolsep\relax}@{}}
+\toprule\noalign{}
+\textbf{Mã} & \textbf{Bằng chứng} & \textbf{Kết quả và phạm vi} \\
+\midrule\endhead
+NFR-07 & PersistenceAndBrokerIT: rollback lượt quét và outbox trên PostgreSQL thật, replay sau khởi tạo lại use case, yêu cầu đồng thời. & Đạt. Không còn dòng nào sót lại khi lỗi xảy ra sau thao tác ghi. \\
+NFR-07, AC-02 & OutboxBrokerRestartIT: dừng RabbitMQ giữa chừng rồi khởi động lại. & Đạt. Sự kiện chưa có ACK giữ PENDING và được phát đúng thứ tự sau khi broker phục hồi. \\
+FR-18, FR-26 & AnomalyQueueTest (3 ca), HrAnomalyApiTest. & Đạt ở backend: truy vấn đúng hai loại bất thường, lọc theo nhà máy và thời gian. \\
+FR-26 & CorrectAttendanceUseCaseTest, HrAttendanceApiTest. & Đạt phần hiệu chỉnh giờ, chiều: giữ bản gốc, revision nối tiếp, replay và xung đột khóa. Chưa xử lý lượt thiếu hoặc chưa tính công. \\
+FR-20 & ManualOpenTest, ManualAttendanceVerificationTest. & Đạt phần xác minh: lượt thủ công chỉ tạo một bản công, kể cả khi gửi lại. \\
+NFR-01 & HrAttendanceApiTest, HrAnomalyApiTest: vai trò, phạm vi nhà máy, JWT và actor. & Có ca kiểm thử quyền cho ba API của HR. Chưa kết luận về ma trận quyền toàn hệ thống. \\
+NFR-02 & AuditRecorded chứa actor, reason, operationId, API test kiểm actor. & Đã kiểm tra sự kiện audit phát ra. Việc lưu trữ audit thuộc audit-admin. \\
+FR-33, FR-34, AC-11 & OperationalMetricsTest (2 ca), ActuatorMetricsApiTest. & Đạt: hai gauge được đăng ký và đọc được qua /actuator/metrics. Chưa có cảnh báo tự động. \\
+NFR-09 & Adr11ResilienceTest, KioskAppTest, RecordScanUseCaseTest. & Bao phủ timeout, phục hồi crash, batch offline, outbox chờ broker, journal và gửi lại. Chưa xác nhận cả bảy điểm trên hạ tầng thật. \\
+\bottomrule\end{longtable}
+\endgroup
+
+Ngoài test tự động, kịch bản HTTP demo (profile inmem) báo PASS. NFR-06 (độ trễ kiosk) và NFR-08 (hạn đồng bộ HR/Payroll) không thuộc phạm vi module này, được đánh giá ở phần gate-station và phần dịch vụ trung tâm.

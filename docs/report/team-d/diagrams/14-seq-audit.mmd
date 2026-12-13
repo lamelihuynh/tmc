@@ -1,25 +1,30 @@
-%%{init: {"theme":"base","sequence":{"mirrorActors":false,"actorMargin":40,"messageFontSize":13,"noteFontSize":12},"themeVariables":{"fontFamily":"Segoe UI, Arial","actorBkg":"#f3e8ff","actorBorder":"#8a3ffc","actorTextColor":"#2b0c57","noteBkgColor":"#fff7e6","noteBorderColor":"#d08a00","activationBkgColor":"#efe5ff","activationBorderColor":"#8a3ffc","signalColor":"#4a5563","labelBoxBkgColor":"#ffffff","labelBoxBorderColor":"#8c99a8"}}}%%
+%%{init: {"theme":"base","sequence":{"mirrorActors":false,"actorMargin":20,"width":110,"height":46,"boxMargin":6,"boxTextMargin":4,"noteMargin":6,"messageMargin":22,"messageFontSize":16,"actorFontSize":16,"noteFontSize":15},"themeVariables":{"fontFamily":"Segoe UI, Arial","actorBkg":"#f3e8ff","actorBorder":"#8a3ffc","actorTextColor":"#2b0c57","actorLineColor":"#8c99a8","noteBkgColor":"#fff7e6","noteBorderColor":"#d08a00","activationBkgColor":"#cfe3ff","activationBorderColor":"#2563eb","signalColor":"#1c2430","signalTextColor":"#1c2430","labelBoxBkgColor":"#ffffff","labelBoxBorderColor":"#8c99a8"}}}%%
 sequenceDiagram
-  autonumber
-  participant SRC as identity · user-qr ·<br/>attendance · gate-station
-  participant MQ as RabbitMQ
-  participant R as RecordAuditUseCase
-  participant ST as JdbcAuditStore<br/>(login auditadmin_app)
-  participant DB as audit_entries
-  actor AD as System Admin<br/>(web-portal)
+  participant SRC as Service phát<br/>(identity, user-qr,<br/>attendance, gate-station)
+  participant MQ as tmc.audit.events<br/>(RabbitMQ)
+  participant L as :AuditEventListener
+  participant R as :RecordAuditUseCase
+  participant ST as :JdbcAuditStore
+  participant DB as audit_entries<br/>(PostgreSQL)
 
-  SRC->>MQ: *.AuditRecorded (qua outbox)
-  MQ->>R: tmc.audit.events
+  SRC-)MQ: AuditRecorded<br/>(relay từ outbox)
+  MQ-)+L: AuditRecorded
+  L->>+R: handle(event)
   R->>+ST: append(entry)
-  ST->>DB: pg_advisory_xact_lock (một người ghi tại một thời điểm)
-  ST->>DB: SELECT hash cuối cùng
-  ST->>ST: hash = SHA-256(prev_hash ‖ entry chuẩn hóa)
-  ST->>DB: INSERT (prev_hash, hash) ON CONFLICT (entry_id) DO NOTHING
-  deactivate ST
-  Note over ST,DB: UPDATE / DELETE / TRUNCATE: login không có quyền,<br/>trigger chặn cả chủ sở hữu bảng
-
-  AD->>+R: GET /admin/v1/audit/verification (Bearer JWT)
-  R->>DB: đọc toàn bộ theo seq
-  R->>R: tính lại từng hash, so với prev_hash và hash đã lưu
-  R->>DB: ghi AUDIT_CHAIN_VERIFIED
-  R-->>-AD: valid = true · checked = N · brokenAt = null
+  ST->>+DB: pg_advisory_xact_lock
+  deactivate DB
+  ST->>+DB: đếm dòng có entry_id
+  DB--)-ST: số dòng
+  opt entry_id chưa có
+    ST->>+DB: SELECT hash của dòng cuối
+    DB--)-ST: prev_hash
+    ST->>+ST: hash = SHA-256(prev_hash,<br/>entry chuẩn hóa)
+    deactivate ST
+    ST->>+DB: INSERT (entry,<br/>prev_hash, hash)
+    deactivate DB
+  end
+  ST--)-R: return
+  R--)-L: return
+  L-)MQ: ack
+  deactivate L
+  Note over ST,DB: auditadmin_app chỉ có SELECT, INSERT.<br/>Trigger chặn UPDATE, DELETE.

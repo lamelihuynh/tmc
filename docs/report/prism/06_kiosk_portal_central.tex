@@ -1,0 +1,249 @@
+\section{Kiosk, dịch vụ trung tâm và web portal}
+
+\subsection{Giới thiệu}
+
+Phần này gồm kiosk chạy được khi mất mạng, ba service ở trụ sở nhận sự kiện chấm công (reporting, hr-integration, audit-admin) và toàn bộ giao diện cho nhân sự trên web portal. Các service này không sửa dữ liệu chấm công gốc của attendance: chúng tổng hợp số liệu, đồng bộ sang HR/Payroll trước 12:00 ngày 1 hằng tháng và lưu nhật ký kiểm toán không sửa được.
+
+\begingroup\small
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.30\linewidth-1.2\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.70\linewidth-2.8\tabcolsep\relax}@{}}
+\toprule\noalign{}
+\textbf{Module} & \textbf{Nội dung} \\
+\midrule\endhead
+kiosk-simulator & Kiosk mất mạng vẫn chạy: nhật ký cục bộ, kiểm chữ ký QR, chống dùng lại, mở cổng \\
+reporting & Hiện diện, cảnh báo gian lận, báo cáo theo ngày, dashboard \\
+hr-integration & Đồng bộ HR/Payroll, đối soát, gửi lại, cảnh báo hạn chót \\
+audit-admin & Nhật ký kiểm toán chỉ thêm, chuỗi băm SHA-256 \\
+web-portal & Đăng nhập và mọi màn hình cho nhân sự \\
+\bottomrule\end{longtable}
+\endgroup
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.64\textheight,keepaspectratio]{Tong_Hop/assets/media/f3c3eff29cd0c21b0fcb8d055f58394efdfa15e0.png}
+\caption{Use case của kiosk, dịch vụ trung tâm và web portal (11 use case, 6 tác nhân).}
+\end{figure}
+
+\subsection{Hiện thực}
+
+\subsubsection{Kiến trúc module}
+
+Ba service trung tâm theo kiến trúc hexagonal: REST hoặc listener nhận yêu cầu, use case điều phối, domain chứa luật, adapter JDBC hoặc HTTP làm việc với bên ngoài. Profile local dùng adapter trong bộ nhớ, profile mặc định dùng PostgreSQL. ArchUnit (ArchitectureTest) kiểm tự động các quy tắc phụ thuộc này.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.64\textheight,keepaspectratio]{Tong_Hop/assets/media/80bc0f257d63bf79c1ac6793cbc5efbaa5cb9f6a.png}
+\caption{Thành phần của reporting, hr-integration và audit-admin.}
+\end{figure}
+
+\begingroup\small
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.08\linewidth-0.32\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.60\linewidth-2.4\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.32\linewidth-1.28\tabcolsep\relax}@{}}
+\toprule\noalign{}
+\textbf{SOLID} & \textbf{Áp dụng} & \textbf{Bằng chứng} \\
+\midrule\endhead
+S & Use case chỉ điều phối, luật nằm ở domain: ImpossibleTravelRule, AuditHashChain. & ProjectionTest, AuditTest \\
+O & Thêm luật gian lận bằng một lớp cài FraudRule, use case nhận danh sách FraudRule nên không phải sửa. & ProjectionTest \\
+L & HttpHrPayrollAdapter và SimulatedHrPayrollAdapter thay nhau sau IHrPayrollPort, JdbcAuditStore và InMemoryAuditStore thay nhau sau IAuditStore. & HttpHrPayrollAdapterTest, AuditStoreIT \\
+I & Port nhỏ theo việc: IPresenceRepository, IFraudAlertStore, ISyncLogRepository. IAuditStore không có hàm sửa hay xóa. & AuditTest \\
+D & Use case phụ thuộc port, bootstrap chọn adapter JDBC hay trong bộ nhớ theo profile. & ArchitectureTest \\
+\bottomrule\end{longtable}
+\endgroup
+
+\subsubsection{Giao diện}
+
+\paragraph{Đăng nhập (mọi nhân sự).} Ô nhập mã TOTP chỉ hiện khi identity trả MFA\_\allowbreak{}REQUIRED (tài khoản HR và quản trị viên). Phiên lưu trong sessionStorage. Gặp 401 thì quay về trang đăng nhập, gặp 403 chỉ hiện thông báo không đủ quyền.
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}{0.49\linewidth}\centering\includegraphics[width=\linewidth,height=.35\textheight,keepaspectratio]{Tong_Hop/assets/media/6926d604b10794e9fde4ab1c9dd2d345b42e1931.png}\caption{Đăng nhập, có ô mã TOTP}\end{subfigure}\hfill
+\begin{subfigure}{0.49\linewidth}\centering\includegraphics[width=\linewidth,height=.35\textheight,keepaspectratio]{Tong_Hop/assets/media/1bfb1663609bbb52d64d313d0c497de8596ec940.png}\caption{Quản đốc mở trang kiểm toán: 403}\end{subfigure}
+\caption{Đăng nhập và phân quyền trên web portal.}
+\end{figure}
+
+\paragraph{Quản đốc: hiện diện và cảnh báo gian lận.} Trang hiển thị số người đang có mặt theo nhà máy và bảng cảnh báo khi một nhân viên quét vào ở hai nhà máy cách nhau quá gần về thời gian.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.5\textheight,keepaspectratio]{Tong_Hop/assets/media/8df90aa911a7ba27776ced061cd4722900c0782a.png}
+\caption{Hiện diện theo nhà máy và bảng cảnh báo gian lận.}
+\end{figure}
+
+\paragraph{HR, quản đốc: báo cáo chấm công.} Mỗi ngày gồm số nhân viên có mặt, số lượt vào, số lượt ra, tối đa 62 ngày. File CSV tải về qua header Bearer nên token không lộ trên URL.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.5\textheight,keepaspectratio]{Tong_Hop/assets/media/dd9f81a9002be9ece61a5489a684ae41ac958552.png}
+\caption{Báo cáo theo ngày và nút xuất CSV.}
+\end{figure}
+
+\paragraph{HR: đồng bộ HR/Payroll.} Banner đếm ngược tới 12:00 ngày 1 với ba mức OK, WARNING, OVERDUE. Bảng đồng bộ chỉ hiện nút gửi lại ở các dòng FAILED, UNKNOWN, RETRY\_\allowbreak{}PENDING.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.5\textheight,keepaspectratio]{Tong_Hop/assets/media/2c497e91afe7077656833a450b33882dc996c629.png}
+\caption{Banner hạn chót và bảng đồng bộ HR/Payroll.}
+\end{figure}
+
+\paragraph{HR: bất thường offline.} Trang liệt kê hai loại bất thường TOKEN\_\allowbreak{}REUSED\_\allowbreak{}OFFLINE và ANTI\_\allowbreak{}PASSBACK\_\allowbreak{}OFFLINE, kèm khung hiệu chỉnh và xác minh mở cổng thủ công theo mã lượt quét (xử lý ở attendance, mục 4).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.5\textheight,keepaspectratio]{Tong_Hop/assets/media/3eafe2dc3a092bfc7241f514d7b7bfbec4d20421.png}
+\caption{Hàng đợi bất thường offline và khung hiệu chỉnh, xác minh.}
+\end{figure}
+
+\paragraph{Quản trị viên: kiểm toán.} Lọc theo thời gian, hành động, người thực hiện, đối tượng. Nút kiểm chuỗi băm báo nhật ký còn nguyên vẹn hay không. Mọi lần tra cứu, xuất file, kiểm chuỗi và truy cập bị từ chối cũng được ghi vào nhật ký.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.5\textheight,keepaspectratio]{Tong_Hop/assets/media/20e35cc6f80e4d55e901daba0cd06420fab368fe.png}
+\caption{Tra cứu kiểm toán, kiểm chuỗi băm và xuất CSV.}
+\end{figure}
+
+\paragraph{Lãnh đạo: tổng quan.} Chỉ hiển thị số liệu tổng hợp theo nhà máy và lưu lượng theo giờ, không có mã nhân viên.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.5\textheight,keepaspectratio]{Tong_Hop/assets/media/2e17a77249b3e8b815abb25dcbd7c58c93f1d4f1.png}
+\caption{Dashboard cho lãnh đạo.}
+\end{figure}
+
+\subsubsection{Nhận sự kiện và phát hiện gian lận}
+
+Mỗi service trung tâm ghi dấu thông điệp đã xử lý và dữ liệu của mình trong cùng một transaction, nên một thông điệp gửi lại nhiều lần chỉ được xử lý một lần. Reporting lưu mỗi lượt quét thành một dòng riêng có số phiên bản, nhờ vậy bản hiệu chỉnh của lượt cũ không đè lên lượt mới hơn. Sau khi lưu, luật ImpossibleTravelRule so với lượt quét gần nhất ở nhà máy khác: hai lượt vào ở hai nhà máy cách nhau dưới 60 phút sinh cảnh báo.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.6\textheight,keepaspectratio]{Tong_Hop/assets/media/b21008716afbef67bfdd92bb15379c24f4eea2f6.png}
+\caption{Nhận sự kiện: chống trùng và transaction.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.6\textheight,keepaspectratio]{Tong_Hop/assets/media/b555a171688394c90fae23cc5a490c03e481fc9f.png}
+\caption{Cập nhật hiện diện và kiểm luật di chuyển bất khả thi.}
+\end{figure}
+
+\subsubsection{Đồng bộ HR/Payroll}
+
+hr-integration gửi từng lượt chấm công đã xác nhận sang HR với Idempotency-Key cố định. Khi không rõ HR đã nhận hay chưa (hết giờ, lỗi 5xx), bản ghi chuyển sang UNKNOWN và job đối soát chạy mỗi phút sẽ tra cứu bên HR trước khi gửi lại, giãn cách 1, 2, 4… phút, tối đa 1 giờ. Bản hiệu chỉnh được gửi thành dòng riêng, kèm mã của lượt gốc.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.6\textheight,keepaspectratio]{Tong_Hop/assets/media/5a13294443a63fbaaf6bf352408173488383fbd7.png}
+\caption{Đồng bộ HR khi nhận sự kiện.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.6\textheight,keepaspectratio]{Tong_Hop/assets/media/d35130f3706b16c5053cb8b96f6a341f975055cd.png}
+\caption{Job đối soát: tra cứu HR trước khi gửi lại.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.5\textheight,keepaspectratio]{Tong_Hop/assets/media/2af560fd437a9af7344aa2af2aab5649cffe4ddb.png}
+\caption{Các trạng thái của một bản ghi đồng bộ theo mã HTTP HR trả về.}
+\end{figure}
+
+\subsubsection{Nhật ký kiểm toán chỉ thêm}
+
+audit-admin dùng hai tài khoản database: ứng dụng chỉ có quyền INSERT và SELECT, còn Flyway dùng tài khoản chủ sở hữu. Trigger chặn UPDATE, DELETE, TRUNCATE. Mỗi bản ghi lưu băm SHA-256 nối với băm của bản ghi trước, và khóa tư vấn (advisory lock) bảo đảm các lần ghi xếp hàng nối tiếp. Khi quản trị viên kiểm chuỗi, bản ghi nào bị sửa sẽ bị phát hiện (ADR-16).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.6\textheight,keepaspectratio]{Tong_Hop/assets/media/6d73102f7ef6166282a5a8cebb9dc352f254d697.png}
+\caption{Ghi kiểm toán và nối chuỗi băm.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.6\textheight,keepaspectratio]{Tong_Hop/assets/media/06770f33b74dfa33f9dae763f77cf5476af1e80c.png}
+\caption{Quản trị viên kiểm tra chuỗi băm.}
+\end{figure}
+
+\subsubsection{Kiosk khi mất mạng}
+
+Kiosk ghi nhật ký cục bộ trước khi gọi mạng. Khi mất mạng, kiosk tự kiểm chữ ký QR, chặn mã đã dùng trên chính kiosk đó và kiểm quyền vào nhà máy bằng dữ liệu đồng bộ trước. Khi có mạng lại, kiosk đẩy các lượt về gate-station đúng thứ tự đã ghi.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.6\textheight,keepaspectratio]{Tong_Hop/assets/media/5fc7df50e19c5e51eeab2e42a416a4b1524a1566.png}
+\caption{Kiosk khi mất mạng: ghi nhật ký, kiểm tra, mở cổng, đẩy lô theo thứ tự.}
+\end{figure}
+
+\begingroup\small
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.18\linewidth-0.72\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.44\linewidth-1.76\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.38\linewidth-1.52\tabcolsep\relax}@{}}
+\toprule\noalign{}
+\textbf{Điểm ADR-11} & \textbf{Kiosk xử lý} & \textbf{Ca kiểm thử (KioskAppTest)} \\
+\midrule\endhead
+P1, P5 & Mất phản hồi thì gửi lại cùng mã lượt quét, edge trả IN\_\allowbreak{}PROGRESS thì hỏi lại, không tự mở. & Gửi lại cùng mã, dừng ở PENDING, không mở cục bộ \\
+P6 & Ghi nhật ký trước, kiểm QR cục bộ, mở qua liên kết cục bộ. & Ghi nhật ký trước khi gọi edge, mở cục bộ khi edge mất \\
+P6 (có mạng lại) & Đẩy lô đúng thứ tự, chạy hai lần không đẩy trùng. & Đúng thứ tự, đẩy hai lần không trùng \\
+\bottomrule\end{longtable}
+\endgroup
+
+\subsection{Kiểm thử}
+
+Toàn bộ repo được chạy lại ngày 29/11/2026 trên Windows 11 và Docker Desktop.
+
+\begingroup\small
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.62\linewidth-2.48\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.38\linewidth-1.52\tabcolsep\relax}@{}}
+\toprule\noalign{}
+\textbf{Bộ kiểm thử} & \textbf{Kết quả} \\
+\midrule\endhead
+gradlew spotlessCheck build (unit và kiến trúc, toàn repo) & 421 ca, 0 lỗi, 4 bỏ qua có chủ ý \\
+gradlew integrationTest (PostgreSQL 16, RabbitMQ 3.13, Redis) & 78 ca, 0 lỗi \\
+web-portal: kiểm thử, lint, build & 78 ca, 0 lỗi \\
+employee-app: kiểm thử & 10 ca, 0 lỗi \\
+3 kịch bản demo tại cổng (online, mất mạng, cổng hết giờ) & Đều đạt \\
+Kịch bản chạy thử phần trung tâm trên PostgreSQL và RabbitMQ thật & 15/15 bước đạt \\
+\bottomrule\end{longtable}
+\endgroup
+
+Chạy xuyên suốt từ cổng tới trụ sở: lượt quét của nhân viên nv001 hiện trong báo cáo hiện diện, 4 lượt bị từ chối vào nhật ký kiểm toán, chuỗi băm hợp lệ, HR giả lập nhận đủ dữ liệu.
+
+\begingroup\small
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.12\linewidth-0.48\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.24\linewidth-0.96\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.30\linewidth-1.2\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.34\linewidth-1.36\tabcolsep\relax}@{}}
+\toprule\noalign{}
+\textbf{Mã} & \textbf{Yêu cầu} & \textbf{Kết quả} & \textbf{Bằng chứng} \\
+\midrule\endhead
+FR-22 & Danh sách có mặt theo nhóm, ca, thời gian thực & Đạt một phần: theo nhà máy, chưa theo nhóm, ca, chưa có danh sách vắng & ProjectionTest, PresencePersistenceIT \\
+FR-24 & Báo cáo theo ca, nhóm, nhà máy, kỳ & Đạt một phần: theo nhà máy và ngày & ReportsAndDashboardTest, JdbcAttendanceReportQueryIT \\
+FR-25 & Dashboard tổng quan & Đạt & ReportsAndDashboardTest, ReportsApiTest \\
+FR-26 & HR xử lý bản ghi bất thường & Đạt một phần: có màn hình, hiệu chỉnh và xác minh qua API của attendance & hrAttendance.test.ts \\
+FR-27 & Tra cứu nhật ký kiểm toán & Đạt & AuditTest, AuditStoreIT, audit.test.ts \\
+FR-28 & Xuất báo cáo theo quyền, có ghi nhận & Đạt một phần: CSV kiểm toán được ghi nhận, CSV báo cáo mới ghi log máy chủ & AuditCsvTest, ReportsApiTest \\
+FR-29 & Gửi chấm công sang HR theo kỳ & Đạt với HR giả lập: gửi từng lượt, chưa chốt theo kỳ & SyncAttendanceEventTest, HrAttendanceListenerIT \\
+FR-30 & Giám sát đồng bộ, gửi lại, chặn trùng & Đạt & ManualResendTest, HrRetryTest, hrSync.test.ts \\
+NFR-01 & Phân quyền phía máy chủ, ghi nhận truy cập bị từ chối & Đạt & BearerTokenApiTest của ba service, AuditTest \\
+NFR-02 & Kiểm toán chỉ thêm, giữ 12 tháng, tra cứu dưới 5 giây & Đạt một phần: chỉ thêm và phát hiện sửa đổi đã chứng minh, 12 tháng và 5 giây chưa đo & AuditStoreIT, AuditTest \\
+NFR-05 & Kiosk chống dùng lại QR khi mất mạng & Đạt & KioskAppTest, QrTokenPolicyContractTest \\
+NFR-07, AC-03 & Không mất, không trùng khi nhận sự kiện & Đạt & PresencePersistenceIT, AttendanceEventListenerIT, AuditEventListenerIT \\
+NFR-08, AC-07 & Dữ liệu tới HR trước 12:00 ngày 1 & Đạt một phần: có cảnh báo 08:00, 12:00 và đếm ngược, chưa chốt theo kỳ & PayrollDeadlineTest, SyncLogPersistenceIT \\
+NFR-09 & Kiosk mất mạng không mất lượt, không mở trùng & Đạt & KioskAppTest, demo mất mạng \\
+AC-02 & HR lỗi không chặn chấm công, broker lỗi không mất dữ liệu & Đạt ở mức kiểm thử & HrAttendanceListenerIT, outbox \\
+AC-05 & Kiểm toán toàn vẹn & Đạt & AuditStoreIT, endpoint kiểm chuỗi \\
+\bottomrule\end{longtable}
+\endgroup
+
+Còn lại chưa làm:
+\begin{itemize}
+  \item FR-21 (tra cứu lịch sử từng nhân viên), FR-23 và phần nhóm, ca của FR-22, FR-24, vì hệ thống chưa có dữ liệu lịch ca.
+  \item NFR-04, NFR-10 (TLS, AES-256, sao lưu), vì ngoài phạm vi chạy local.
+  \item Cảnh báo hạn chót đồng bộ mới ghi log, chưa gửi đi.
+  \item identity chưa có tài khoản bảo vệ (SECURITY\_\allowbreak{}GUARD), trang bảo vệ dùng thanh giả lập ở profile local.
+\end{itemize}

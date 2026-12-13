@@ -1,4 +1,4 @@
-%%{init: {"theme":"base","flowchart":{"curve":"basis","nodeSpacing":22,"rankSpacing":60},"themeVariables":{"fontFamily":"Segoe UI, Arial","fontSize":"14px","lineColor":"#5b6b7f"}}}%%
+%%{init: {"theme":"base","flowchart":{"curve":"basis","nodeSpacing":22,"rankSpacing":60},"themeVariables":{"fontFamily":"Segoe UI, Arial","fontSize":"17px","lineColor":"#5b6b7f"}}}%%
 flowchart LR
   subgraph pub[" Bên phát (outbox trong DB riêng) "]
     direction TB
@@ -24,16 +24,16 @@ flowchart LR
     aud["audit-admin"]
   end
 
-  att -- "attendance.AttendanceConfirmed<br/>attendance.AttendanceCorrected<br/>attendance.AuditRecorded …" --> ex
+  att -- "attendance.AttendanceConfirmed<br/>attendance.AttendanceCorrected<br/>attendance.AuditRecorded" --> ex
   uqr -- "user-qr.AuditRecorded" --> ex
   idn -- "identity.AuditRecorded" --> ex
   gs -- "gate-station.AuditRecorded" --> ex
   ex -- "attendance.*" --> q1 --> rep
   ex -- "attendance.AttendanceConfirmed<br/>attendance.AttendanceCorrected" --> q2 --> hr
   ex -- "*.AuditRecorded" --> q3 --> aud
-  q1 -. "lỗi sau 3 lần" .-> d1[("…attendance.dlq")]
-  q2 -. "lỗi sau 3 lần" .-> d2[("…hr.attendance.dlq")]
-  q3 -. "lỗi sau 3 lần" .-> d3[("…audit.events.dlq")]
+  q1 -. "lỗi sau 3 lần" .-> d1[("tmc.reporting.attendance.dlq")]
+  q2 -. "lỗi sau 3 lần" .-> d2[("tmc.hr.attendance.dlq")]
+  q3 -. "lỗi sau 3 lần" .-> d3[("tmc.audit.events.dlq")]
 
   classDef teamD fill:#f3e8ff,stroke:#8a3ffc,color:#2b0c57,stroke-width:2px
   classDef pubc fill:#eef4fb,stroke:#5b8bd1,color:#10264d

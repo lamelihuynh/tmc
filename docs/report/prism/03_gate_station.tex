@@ -1,0 +1,146 @@
+\section{Kiểm soát cổng (Gate Station)}
+
+\subsection{Giới thiệu}
+
+Gate Station chạy tại mỗi nhà máy. Dịch vụ nhận lượt quét QR từ kiosk, quyết định cho vào hay từ chối, rồi ra lệnh cho đúng cổng xoay. Ngoài ra dịch vụ còn cho bảo vệ mở cổng thủ công có lý do, cho quản trị viên cấu hình cổng và bật bảo trì, nhận tín hiệu sống (heartbeat) và nhận lô lượt quét mà kiosk ghi trong lúc mất mạng.
+
+Gate Station chỉ điều phối, không sở hữu dữ liệu của service khác: kiểm tra QR thuộc user-qr, ghi chấm công thuộc attendance, phần cứng được gọi qua adapter cổng xoay. Cấu hình cổng nằm trong database gate\_\allowbreak{}store, trạng thái chống quét lặp (anti-passback) và giữ chỗ mã QR nằm trong Redis. Mọi thay đổi quản trị được ghi vào outbox để phát sự kiện kiểm toán.
+
+\subsection{Hiện thực}
+
+\subsubsection{Kiến trúc module}
+
+Gate Station chia lớp để phần quyết định nghiệp vụ không phụ thuộc trực tiếp vào HTTP, Redis hay PostgreSQL.
+
+\begingroup\small
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.18\linewidth-0.72\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.34\linewidth-1.36\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.48\linewidth-1.92\tabcolsep\relax}@{}}
+\toprule\noalign{}
+\textbf{Lớp} & \textbf{Vai trò} & \textbf{Thành phần tiêu biểu} \\
+\midrule\endhead
+REST & Nhận yêu cầu của kiosk, bảo vệ và quản trị viên, chuyển Bearer JWT thành người dùng. & KioskController, SecurityController, AdminGateController \\
+Application & Điều phối từng nghiệp vụ theo thứ tự, gọi ra ngoài qua port. & RecordScanUseCase, ManualOpenUseCase, AdminGateService, KioskSupportService \\
+Domain & Quy tắc về chiều cổng và quyền ra vào. & AccessPolicyChain, ActiveEmployeeRule, FactoryPermissionRule, AntiPassbackRule, DirectionResolver \\
+Adapter & Nối tới service khác và nơi lưu trữ. & HttpQrValidationClient, HttpAttendanceGateway, HttpTurnstileAdapter, adapter Redis và JDBC \\
+Bootstrap & Chọn adapter theo profile chạy. & GateStationConfig, GateStoreConfig \\
+\bottomrule\end{longtable}
+\endgroup
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.64\textheight,keepaspectratio]{Tong_Hop/assets/media/image1.png}
+\caption{Thành phần của Gate Station và các service nó gọi tới.}
+\end{figure}
+
+\begingroup\small
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.08\linewidth-0.32\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.60\linewidth-2.4\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.32\linewidth-1.28\tabcolsep\relax}@{}}
+\toprule\noalign{}
+\textbf{SOLID} & \textbf{Áp dụng} & \textbf{Bằng chứng} \\
+\midrule\endhead
+S & RecordScanUseCase chỉ điều phối. Mỗi luật (nhân viên còn hiệu lực, quyền vào nhà máy, anti-passback) là một lớp riêng. HttpTurnstileAdapter chỉ lo giao tiếp với thiết bị. & RecordScanUseCaseTest, AccessPolicyTest \\
+O & Thêm luật mới bằng một lớp cài AccessPolicy và gắn vào AccessPolicyChain, không sửa luồng quét. & AccessPolicyTest \\
+L & HttpTurnstileAdapter và SimulatedTurnstileAdapter cùng cài ITurnstileControlPort, use case chạy được với bản nào cũng vậy. & HttpTurnstileAdapterTest, TurnstileSimulatorContractIT \\
+I & Mỗi bên gọi có port riêng: IGateAccess (kiosk quét), IGateManualAccess (mở thủ công), IGateObservation (đối soát), IKioskSupport (đồng bộ, heartbeat). & KioskApiTest, ManualOpenUseCaseTest \\
+D & Use case chỉ biết các port ITurnstileControlPort, IAttendanceGateway, IQRValidation, IAntiPassbackStore. Adapter HTTP, Redis, JDBC được lắp ở bootstrap. & ArchitectureTest \\
+\bottomrule\end{longtable}
+\endgroup
+
+\subsubsection{Luồng quét QR}
+
+\begin{enumerate}
+  \item Kiosk gửi QR, mã cổng, thời điểm quét và mã lượt quét (attemptId). Mã lượt quét giúp nhận ra cùng một lượt khi kiosk gửi lại vì mất phản hồi.
+  \item Gate Station hỏi attendance xem lượt này đã có kết quả chưa. Nếu có, trả lại kết quả cũ và không điều khiển cổng lần nữa.
+  \item Với lượt mới, kiểm tra cổng tồn tại và không đang bảo trì.
+  \item Gọi user-qr để xác thực chữ ký, hạn dùng và trạng thái mã QR.
+  \item Xác định chiều vào hay ra từ chế độ cổng và trạng thái anti-passback. Nếu Redis mất trạng thái, hỏi attendance lượt gần nhất để dựng lại. Không dựng lại được thì dừng an toàn.
+  \item Kiểm tra nhân viên còn hiệu lực, có quyền vào nhà máy và không vi phạm anti-passback. Vi phạm thì trả từ chối kèm lý do, không gửi lệnh mở.
+  \item Hợp lệ thì giữ chỗ mã QR và anti-passback, ghi lượt quét trước, rồi gọi cổng xoay đúng một lần với khóa lệnh gắn với mã lượt quét.
+  \item Cổng xác nhận mở thì ghi kết quả và trả ALLOWED. Hết thời gian chờ thì trả trạng thái chờ đối soát, không tự gửi lại lệnh vì cổng có thể đã mở nhưng phản hồi bị mất.
+\end{enumerate}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.64\textheight,keepaspectratio]{Tong_Hop/assets/media/image2.png}
+\caption{Luồng xử lý một lượt quét QR.}
+\end{figure}
+
+Khi kiosk gửi lại đúng lúc mã QR đã được giữ chỗ nhưng attendance chưa kịp ghi kết quả, Gate Station trả IN\_\allowbreak{}PROGRESS thay vì báo QR đã dùng, và không phát thêm lệnh mở cổng.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.64\textheight,keepaspectratio]{Tong_Hop/assets/media/image4.png}
+\caption{Xử lý khi kiosk gửi lại cùng một lượt quét.}
+\end{figure}
+
+\subsubsection{Quản trị cổng và kiểm toán}
+
+\begin{itemize}
+  \item \textbf{Cấu hình cổng}: quản trị viên (SYSTEM\_\allowbreak{}ADMIN) gọi Admin Gate API. Cấu hình và sự kiện kiểm toán được ghi trong cùng một transaction, lỗi thì cả hai cùng rollback.
+  \item \textbf{Bảo trì}: khi bật bảo trì, lượt quét kế tiếp tại cổng đó bị từ chối với GATE\_\allowbreak{}IN\_\allowbreak{}MAINTENANCE trước khi gọi thiết bị.
+  \item \textbf{Mở thủ công}: bảo vệ phải đăng nhập và nhập lý do, sau đó backend điều khiển cổng và ghi kiểm toán.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.64\textheight,keepaspectratio]{Tong_Hop/assets/media/image5.png}
+\caption{Luồng quản trị cổng và ghi kiểm toán.}
+\end{figure}
+
+\subsubsection{Giao diện}
+
+Hệ thống đã có trang kiosk (/kiosk) và trang bảo vệ (/security/gates). Trang bảo vệ hiển thị danh sách cổng (mã cổng, nhà máy, chế độ, bảo trì) và biểu mẫu mở thủ công, bắt buộc nhập UUID nhân viên và lý do. Khi gửi, trang hiện ALLOWED hoặc lỗi API trả về.
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}{0.49\linewidth}\centering\includegraphics[width=\linewidth,height=.4\textheight,keepaspectratio]{Tong_Hop/assets/media/image6.png}\caption{Trang bảo vệ mở cổng thủ công}\end{subfigure}\hfill
+\begin{subfigure}{0.49\linewidth}\centering\includegraphics[width=\linewidth,height=.4\textheight,keepaspectratio]{Tong_Hop/assets/media/image8.png}\caption{Trang kiosk quét QR}\end{subfigure}
+\caption{Giao diện tại cổng.}
+\end{figure}
+
+Admin Gate API đã có ở backend nhưng chưa có trang quản trị cổng. Hình dưới là thiết kế đề xuất cho trang này, dữ liệu trong hình chỉ để minh họa.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=.5\textheight,keepaspectratio]{Tong_Hop/assets/media/image10.png}
+\caption{Thiết kế đề xuất cho trang quản trị cổng (chưa hiện thực).}
+\end{figure}
+
+\subsubsection{Mất mạng và xử lý lỗi}
+
+Khi mạng trở lại, kiosk gửi lô các lượt đã ghi khi mất mạng. Gate Station chuyển lô tới attendance, các lượt được chấp nhận cập nhật anti-passback để lượt quét online kế tiếp không lặp được cùng chiều. Bản ghi cũ không ghi đè trạng thái mới hơn, và Gate Station không mở cổng lại cho các lượt trong lô.
+
+Các điểm đứt của ADR-11 mà Gate Station xử lý:
+\begin{itemize}
+  \item \textbf{P1, P5} (kiosk mất phản hồi rồi gửi lại): trả kết quả đã lưu, đánh dấu trùng và chỉ gọi cổng một lần.
+  \item \textbf{P3} (lệnh mở cổng bị hết giờ): lưu GATE\_\allowbreak{}UNKNOWN, giữ chặn mã QR vì cổng có thể đã mở, không gửi lệnh lần hai, đối soát qua IGateObservation.
+\end{itemize}
+
+\subsection{Kiểm thử}
+
+Lệnh \texttt{gradlew :services:gate-station:integrationTest} chạy thành công trong 40 giây.
+
+\begingroup\small
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.24\linewidth-0.96\tabcolsep\relax}
+  >{\raggedright\arraybackslash}p{\dimexpr 0.76\linewidth-3.04\tabcolsep\relax}@{}}
+\toprule\noalign{}
+\textbf{Yêu cầu} & \textbf{Kiểm thử và kết quả} \\
+\midrule\endhead
+FR-11--13, FR-16, NFR-01 & GateStoreIT: migration, lưu cấu hình, API quản trị chỉ cho SYSTEM\_\allowbreak{}ADMIN, bật bảo trì thì lượt quét kế tiếp bị từ chối. \\
+FR-17, FR-18, NFR-05 & RecordScanUseCaseTest, AccessPolicyTest, RedisAdaptersIT: nhánh cho phép và từ chối, anti-passback, giữ chỗ mã QR, dựng lại trạng thái từ attendance. \\
+FR-20, NFR-02 & ManualOpenUseCaseTest, GateStoreIT: mở thủ công có lý do, sự kiện kiểm toán vào outbox, rollback cùng transaction khi lỗi. \\
+NFR-03 & BearerTokenApiTest: nhận Bearer hợp lệ, token hết hạn hoặc ký bởi khóa lạ bị 401, header giả lập bị từ chối khi tắt. \\
+FR-14, FR-15 & KioskApiTest: nhận heartbeat và API của kiosk. Màn hình cảnh báo thiết bị chưa làm. \\
+FR-17 (phần cứng) & TurnstileSimulatorContractIT: cổng kẹt, mất kết nối, hết giờ, mở trễ, không mở. Ngưỡng đọc 800 ms. \\
+ADR-11 (P1, P3, P5) & RecordScanUseCaseTest, KioskApiTest: gửi lại cùng lượt chỉ mở cổng một lần, hết giờ thì lưu GATE\_\allowbreak{}UNKNOWN và không gửi lại lệnh. \\
+NFR-09 & KioskSupportServiceTest, RedisAdaptersIT: nhận lô offline, chặn lượt vào online kế tiếp, giữ trạng thái mới hơn. \\
+NFR-06 & Đo tải 800 lượt: 800/800 thành công, p50 21,95 ms, p95 36,82 ms (ngưỡng 1.000 ms), p99 41,60 ms (ngưỡng 2.000 ms). \\
+\bottomrule\end{longtable}
+\endgroup
+
+Lần đo tải chạy tuần tự (0,45 lượt mỗi giây, 29,6 phút) trên Windows, Java 21 và stack chạy local, nên mới chứng minh độ trễ khi tải nhẹ, chưa chứng minh tải đồng thời.
