@@ -1,4 +1,4 @@
-%%{init: {"theme":"base","themeVariables":{"fontFamily":"Segoe UI, Arial","fontSize":"13px","primaryColor":"#f3e8ff","primaryBorderColor":"#8a3ffc","lineColor":"#5b6b7f"}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontFamily":"Segoe UI, Arial","fontSize":"15px","primaryColor":"#f3e8ff","primaryBorderColor":"#8a3ffc","lineColor":"#5b6b7f"}}}%%
 erDiagram
   EMPLOYEES ||--o{ DEVICES : "tối đa 1 ACTIVE"
   ATTENDANCE_PROJECTION ||..o{ FRAUD_ALERTS : "attempt_id (logic)"
@@ -33,7 +33,7 @@ erDiagram
   }
   SYNC_LOG {
     uuid event_id PK "hr_integration"
-    varchar status "SYNCED | UNKNOWN | RETRY_PENDING ..."
+    varchar status "IN_PROGRESS | SYNCED | FAILED | UNKNOWN | RETRY_PENDING"
     int attempts
     uuid batch_id "Idempotency-Key gửi HR"
     char attendance_period "YYYY-MM"
