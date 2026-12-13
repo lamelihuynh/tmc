@@ -5,7 +5,6 @@ Gói này có đủ mọi thứ để quay video:
 | Thứ cần | Ở đâu |
 | --- | --- |
 | Kịch bản quay (lời đọc + thao tác từng bước) | `docs/demo/kich-ban-video.md` |
-| Bộ slide phần 1 | Link trong `docs/demo/slides.md` |
 | Phần mềm | Toàn bộ mã nguồn trong thư mục này |
 | Script bật hệ thống | `scripts/demo/start-demo.sh` |
 | Script phụ | `scripts/demo/totp.mjs` (mã 6 số), `scripts/demo/seed-fraud.mjs` (tạo cảnh báo gian lận), `scripts/demo/offline.sh`, `scripts/demo/timeout.sh` |

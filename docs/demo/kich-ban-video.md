@@ -35,7 +35,7 @@ Làm trước khoảng 15 phút. Các lệnh dưới đây chạy trong Terminal
 
    Lần chạy này làm nhân viên mẫu nv004 được tính là đang ở trong nhà máy. Nhờ vậy lần chạy lại khi quay ở bước 5 sẽ tạo ra một lượt bất thường để HR xem ở bước 7.
 5. Mở sẵn các tab Chrome, theo thứ tự:
-   - Tab 1: bộ slide (link trong `docs/demo/slides.md`), bật chế độ trình chiếu.
+   - Tab 1: bộ slide, bật chế độ trình chiếu.
    - Tab 2: <http://localhost:5174> (app nhân viên). Bấm Cmd+Option+I, rồi Cmd+Shift+M để màn hình có khổ điện thoại.
    - Tab 3: <http://localhost:5174/kiosk> (máy quét tại cổng).
    - Tab 4: <http://localhost:5173> (web portal).
